@@ -1,4 +1,4 @@
-# Status implementasi Termeow — M1 Desktop MVP-core (Windows)
+# Status implementasi Termeow — M1 + M2 Desktop (Windows)
 
 Tanggal: 2026-12-05. Referensi: docs/04-roadmap.md (M1), 02-feature-mapping.md, 09-vault-security.md.
 
@@ -19,7 +19,7 @@ Legenda: **Selesai** = jalan + ada tes otomatis · **Parsial** = jalan, sebagian
 |---|---|---|---|
 | CON-01 | SSH password/key | Selesai | russh 0.66 (ring), kex curve25519/mlkem, ed25519/ecdsa/rsa-sha2 |
 | CON-02 | Host key verification | Selesai | known_hosts di vault (terenkripsi), per host:port |
-| CON-03 | Exec | Selesai (core) | `session.exec` + `ExecResult` (belum dipakai UI) |
+| CON-03 | Exec | Selesai | Dipakai untuk pasang public key (KEY-03) |
 | CON-04 | Keyboard-interactive | Selesai | Prompt multi-field, OTP. Tes e2e |
 | CON-05 | Passphrase prompt | Selesai | Diminta maks 3x bila key terenkripsi tanpa passphrase tersimpan |
 | CON-15 | Terminal lokal | Selesai | ConPTY; default pwsh → powershell → cmd; shell kustom per host / setting |
@@ -31,15 +31,33 @@ Legenda: **Selesai** = jalan + ada tes otomatis · **Parsial** = jalan, sebagian
 | TRM-06 | Tema & font | Selesai | Meow Dark/Light, Solarized Dark; font, ukuran, scrollback (default 10.000) |
 | VLT-01 | Host/grup/tag | Selesai | |
 | VLT-02 | Enkripsi at-rest | Selesai | Lihat US-07 |
-| VLT-07 | Mode keamanan & key slots | Parsial | Slot `password` + `recovery`; header_mac HMAC; tulis atomik + `.prev`. Slot `os`/`biometric`/`fido2` belum |
+| VLT-07 | Mode keamanan & key slots | Parsial | Slot `password` + `recovery` + `os` (Standard); header_mac HMAC; tulis atomik + `.prev`. Slot `biometric`/`fido2` belum |
 | VLT-08 | Recovery key wajib | Selesai | 24 kata BIP39, konfirmasi 3 kata acak tidak bisa dilewati (juga dipaksa ulang saat unlock bila onboarding terputus); pulihkan + set password baru; regenerasi. QR di layar recovery; Emergency Kit PDF (A4, ID/EN, QR vektor) via dialog simpan native — QR tervalidasi dengan decoder zxing |
-| VLT-10 | Reveal/copy aman | Parsial | Reveal identitas dengan re-auth + auto-hide 30 dtk; copy-with-clear belum |
+| VLT-10 | Reveal/copy aman | Selesai | Reveal + salin dengan re-auth; auto-hide 30 dtk; clipboard dikecualikan dari riwayat dan dihapus 60 dtk |
 | PLT-07 | Settings | Selesai | Tersimpan terenkripsi di vault |
 | UPD-11 | Command palette | Selesai | Ctrl+K: host + perintah + koneksi cepat `user@host` |
 | UPD-19 | Bahasa Indonesia | Selesai | id (default) + en; tes kunci & placeholder identik |
 | PLT-01 | Auto update | Belum | Butuh kunci signing + endpoint rilis |
 | DST-01 | Paket Windows | Parsial | `build.bat` → NSIS + MSI (unsigned). Signing Authenticode/winget belum |
 | DST-02 | Paket Linux | Belum | Struktur siap (portable-pty/openpty, Secret Service belum) |
+
+## User story & fitur M2 (beta desktop)
+
+| ID | Fitur | Status | Catatan / bukti |
+|---|---|---|---|
+| US-04 / SFT-01 | SFTP browser | Selesai | Tab SFTP dua panel lokal/remote; drag and drop, multi-select (Ctrl), rename, chmod (oktal + pratinjau rwx), mkdir, symlink, hapus rekursif dengan konfirmasi. Tes: `sftp_browse_ops_and_recursive_transfer`, smoke M2 langkah 5-8 |
+| US-04 / SFT-03 | Antrian transfer | Selesai | Upload/download rekursif di task core (UI tidak tertahan; listing tetap dilayani saat transfer), progress, cancel, retry; download ke `.part` lalu rename; path dari server yang keluar folder tujuan ditolak. Tes: `sftp_transfer_cancel_cleans_partial_file` (40 MiB), `rejects_traversal_from_server`. Resume parsial belum |
+| US-05 / PFW-01 | Port forwarding | Selesai | Local (-L), remote (-R), dinamis SOCKS5 (-D); rule per host tersimpan terenkripsi; status port + jumlah koneksi; auto-start saat connect; bind default 127.0.0.1, selain loopback wajib konfirmasi. Tes: `port_forward_local_remote_dynamic`, `socks5_*`, smoke langkah 9-11 |
+| US-06 / TRM-08 | Snippet | Selesai | Variabel `{{nama}}` dirender di Rust, pratinjau wajib, jalankan di satu/beberapa sesi. Tes: `variables_and_render`, smoke langkah 4. Paket snippet: field tersedia, UI belum |
+| US-08 / CON-08 | Jump host | Selesai | Rantai s.d. 5 hop via direct-tcpip; host key setiap hop diverifikasi dengan known_hosts milik hop itu; diwariskan dari grup; siklus ditolak. Tes: `jump_host_chain_verifies_each_hop_and_env_is_sent`, `jump_chain_*`, smoke langkah 3 |
+| TRM-03 | Broadcast | Selesai (M1) | |
+| CON-11 | Auto-reconnect | Selesai | Lihat gap M1 |
+| CON-06 | Keepalive & env | Parsial | Keepalive + env (SetEnv, diwariskan grup). Charset/encoding selain UTF-8 belum |
+| VLT-03 | Impor | Selesai | Crate `termeow-import` (fungsi murni): ssh_config (Host/pola/negasi, ProxyJump, SetEnv), PuTTY .reg (UTF-16), CSV RFC 4180; password tidak pernah diimpor; pratinjau + deteksi host yang sudah ada. SecureCRT belum |
+| VLT-09 | Backup & restore | Selesai | `.tmeow-backup` = age v1; penerima password (scrypt 2^18) atau recovery key (X25519 deterministik); bisa dibuka dengan `age` CLI resmi (diuji); restore Merge/Replace + pratinjau; backup otomatis sebelum restore (maks 3). Tes: `backup_roundtrip_merge_replace_and_auto_backup`, `recovery_key_roundtrip_and_tamper` |
+| KEY-03 | Pasang public key | Selesai | Append idempoten ke `~/.ssh/authorized_keys` (umask 077, chmod 600). Smoke langkah 12 |
+| PLT-02 | Deeplink ssh:// | Belum | |
+| PLT-03 | Crash reporting opt-in | Belum | |
 
 ## Keamanan yang sudah diverifikasi otomatis
 
@@ -52,13 +70,14 @@ Legenda: **Selesai** = jalan + ada tes otomatis · **Parsial** = jalan, sebagian
 
 ## Hasil verifikasi (2026-12-05)
 
-- `cargo test --workspace`: 44 lulus, 0 gagal (termasuk 6 E2E SSH vs server russh in-process).
+- `cargo test --workspace`: 81 lulus, 0 gagal (12 E2E SSH vs server russh in-process: shell, auth, SFTP, transfer + cancel, forward L/R/D, jump host, exec).
 - `cargo clippy --workspace --all-targets -D warnings`: bersih. `cargo fmt`: bersih.
-- `vitest`: 8 lulus. `tsc --noEmit`: bersih.
-- Smoke UI nyata (`tools/smoke/e2e-ui.mjs`, app debug + sidecar + dev_sshd): 16/16 langkah lulus.
+- `vitest`: 10 lulus. `tsc --noEmit`: bersih.
+- Smoke UI nyata M1 (`tools/smoke/e2e-ui.mjs`): 19/19 langkah lulus.
+- Smoke UI nyata M2 (`tools/smoke/e2e-m2.mjs`): 12/12 langkah lulus.
 
 ## Langkah berikutnya yang direkomendasikan
 
-Gap M1 di atas sudah ditutup (Standard/WCM, QR + PDF, clipboard sensitif, auto-reconnect CON-11: deteksi putus vs selesai di core, backoff 1-2-4-8-15-30 dtk maks 8x, banner + Batal/Sekarang, scrollback tetap). Berikutnya: M2 (SFTP, port forwarding, sinkronisasi).
-4. M2: SFTP (SFT-01/03), port forwarding (PFW-01), snippet (TRM-08), jump host (CON-08).
-5. Paket: signing + updater (PLT-01), Linux AppImage/deb.
+1. Sisa M2: deeplink `ssh://`/`termeow://` dengan dialog konfirmasi (PLT-02), crash reporting opt-in yang bisa di-self-host (PLT-03), charset per host (CON-06), resume transfer.
+2. Paket: signing + updater (PLT-01), Linux AppImage/deb.
+3. M3: hardware key (KEY-04), agent forwarding, dll.
