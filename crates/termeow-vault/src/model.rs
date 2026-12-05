@@ -40,6 +40,12 @@ pub struct HostDefaults {
     pub port: Option<u16>,
     pub identity_id: Option<String>,
     pub keepalive_secs: Option<u32>,
+    /// Jump host (urutan hop, id host) yang diwariskan ke host di grup ini.
+    #[serde(default)]
+    pub jump_host_ids: Vec<String>,
+    /// Variabel lingkungan; host menimpa grup per nama.
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -79,8 +85,76 @@ pub struct Host {
     pub pinned: bool,
     /// Untuk protocol = local: path shell (None = default OS).
     pub local_shell: Option<String>,
+    /// Jump host (CON-08), urutan dari terdekat ke klien. Kosong = warisan grup.
+    #[serde(default)]
+    pub jump_host_ids: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
 }
 entity!(Host, "host");
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForwardKind {
+    #[default]
+    Local,
+    Remote,
+    Dynamic,
+}
+
+/// Rule port forwarding tersimpan per host (PFW-01).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PfRule {
+    #[serde(default)]
+    pub id: String,
+    pub host_id: String,
+    pub label: String,
+    pub kind: ForwardKind,
+    pub bind_host: String,
+    pub bind_port: u16,
+    #[serde(default)]
+    pub dest_host: String,
+    #[serde(default)]
+    pub dest_port: u16,
+    /// Jalan otomatis saat sesi terminal ke host ini dibuka.
+    #[serde(default)]
+    pub auto_start: bool,
+}
+entity!(PfRule, "pf_rule");
+
+impl PfRule {
+    /// Bind selain loopback membuka port ke jaringan: UI wajib minta konfirmasi (US-05 AC2).
+    pub fn exposes_network(&self) -> bool {
+        let h = self.bind_host.trim();
+        !(h == "127.0.0.1" || h == "localhost" || h == "::1" || h.starts_with("127."))
+    }
+
+    pub fn validate(&self) -> crate::Result<()> {
+        let bad = |m: &str| Err(crate::VaultError::Invalid(m.into()));
+        if self.host_id.is_empty() {
+            return bad("host belum dipilih");
+        }
+        if self.bind_host.trim().is_empty() {
+            return bad("alamat bind kosong");
+        }
+        if self.kind != ForwardKind::Dynamic && (self.dest_host.trim().is_empty() || self.dest_port == 0) {
+            return bad("tujuan forward belum diisi");
+        }
+        Ok(())
+    }
+}
+
+/// Snippet perintah dengan variabel `{{nama}}` (TRM-08).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Snippet {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    pub script: String,
+    #[serde(default)]
+    pub package: Option<String>,
+}
+entity!(Snippet, "snippet");
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Tag {

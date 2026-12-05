@@ -17,7 +17,7 @@ mod throttle;
 
 pub use keyslots::{KeySlots, SecurityMode, SlotType};
 pub use model::*;
-pub use resolve::{resolve_host, ResolvedHost};
+pub use resolve::{resolve_chain, resolve_host, ResolvedHost, MAX_JUMP_HOPS};
 pub use search::fuzzy_score;
 pub use secret_store::{platform_store, SecretStore};
 pub use store::{Vault, VaultPaths};

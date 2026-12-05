@@ -17,6 +17,9 @@ pub struct ResolvedHost {
     /// (label, private key PEM, passphrase)
     pub key: Option<(String, SecretString, Option<SecretString>)>,
     pub local_shell: Option<String>,
+    pub env: Vec<(String, String)>,
+    /// Jump host (id host) berurutan; di-resolve lagi menjadi rantai oleh [`resolve_chain`].
+    pub jump_host_ids: Vec<String>,
 }
 
 pub const DEFAULT_PORT: u16 = 22;
@@ -36,6 +39,14 @@ pub fn inherited_defaults(group_id: Option<&str>, groups: &HashMap<String, Group
         out.port = out.port.or(d.port);
         out.identity_id = out.identity_id.or_else(|| d.identity_id.clone());
         out.keepalive_secs = out.keepalive_secs.or(d.keepalive_secs);
+        if out.jump_host_ids.is_empty() {
+            out.jump_host_ids = d.jump_host_ids.clone();
+        }
+        for (k, v) in &d.env {
+            if !out.env.iter().any(|(ek, _)| ek == k) {
+                out.env.push((k.clone(), v.clone()));
+            }
+        }
         cur = g.parent_id.clone();
     }
     out
@@ -83,7 +94,56 @@ pub fn resolve_host(
         password,
         key,
         local_shell: host.local_shell.clone(),
+        env: merge_env(&host.env, &inh.env),
+        jump_host_ids: if host.jump_host_ids.is_empty() { inh.jump_host_ids } else { host.jump_host_ids.clone() },
     })
+}
+
+/// Env host menimpa env grup dengan nama yang sama; nama kosong dibuang.
+fn merge_env(host: &[(String, String)], inherited: &[(String, String)]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> =
+        host.iter().filter(|(k, _)| !k.trim().is_empty()).map(|(k, v)| (k.trim().to_owned(), v.clone())).collect();
+    for (k, v) in inherited {
+        if !k.trim().is_empty() && !out.iter().any(|(ok, _)| ok == k.trim()) {
+            out.push((k.trim().to_owned(), v.clone()));
+        }
+    }
+    out
+}
+
+pub const MAX_JUMP_HOPS: usize = 5;
+
+/// Resolve target + rantai jump host-nya. Jump host milik jump host tidak
+/// diikuti (rantai datar didefinisikan di host target). Menolak siklus, host
+/// lokal, dan lebih dari 5 hop.
+pub fn resolve_chain(
+    host: &Host,
+    hosts: &HashMap<String, Host>,
+    groups: &HashMap<String, Group>,
+    identities: &HashMap<String, Identity>,
+    keys: &HashMap<String, SshKey>,
+) -> Result<(ResolvedHost, Vec<ResolvedHost>)> {
+    let target = resolve_host(host, groups, identities, keys)?;
+    if target.jump_host_ids.len() > MAX_JUMP_HOPS {
+        return Err(VaultError::Invalid(format!("jump host maksimal {MAX_JUMP_HOPS} hop")));
+    }
+    let mut seen = HashSet::from([host.id.clone()]);
+    let mut hops = vec![];
+    for id in &target.jump_host_ids {
+        if !seen.insert(id.clone()) {
+            return Err(VaultError::Invalid("rantai jump host berulang (siklus)".into()));
+        }
+        let h = hosts.get(id).ok_or_else(|| VaultError::EntityNotFound(format!("jump host {id}")))?;
+        if h.protocol != Protocol::Ssh {
+            return Err(VaultError::Invalid(format!("jump host {} bukan host SSH", h.alias)));
+        }
+        let r = resolve_host(h, groups, identities, keys)?;
+        if r.username.is_empty() {
+            return Err(VaultError::Invalid(format!("username jump host {} belum diisi", h.alias)));
+        }
+        hops.push(r);
+    }
+    Ok((target, hops))
 }
 
 #[cfg(test)]
@@ -158,6 +218,72 @@ mod tests {
         assert_eq!(r.username, "deploy");
         assert_eq!(r.password.unwrap().expose(), "pw");
         assert_eq!(r.key.unwrap().1.expose(), "PEM");
+    }
+
+    fn hosts(list: &[Host]) -> HashMap<String, Host> {
+        list.iter().map(|h| (h.id.clone(), h.clone())).collect()
+    }
+
+    fn sh(id: &str, jump: &[&str]) -> Host {
+        Host {
+            id: id.into(),
+            alias: id.into(),
+            address: format!("{id}.lan"),
+            username: Some("u".into()),
+            jump_host_ids: jump.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn jump_chain_resolves_in_order_and_inherits_from_group() {
+        let (b1, b2) = (sh("b1", &[]), sh("b2", &[]));
+        let mut t = sh("t", &["b1", "b2"]);
+        t.env = vec![("LANG".into(), "id".into())];
+        let all = hosts(&[b1, b2, t.clone()]);
+        let (e, ei, ek) = (HashMap::new(), HashMap::new(), HashMap::new());
+        let (target, hops) = resolve_chain(&t, &all, &e, &ei, &ek).unwrap();
+        assert_eq!(hops.iter().map(|h| h.address.as_str()).collect::<Vec<_>>(), ["b1.lan", "b2.lan"]);
+        assert_eq!(target.env, vec![("LANG".to_string(), "id".to_string())]);
+
+        // dari grup + env digabung (host menang)
+        let groups: HashMap<String, Group> = [g(
+            "g",
+            None,
+            HostDefaults {
+                jump_host_ids: vec!["b1".into()],
+                env: vec![("LANG".into(), "en".into()), ("TZ".into(), "Asia/Jakarta".into())],
+                ..Default::default()
+            },
+        )]
+        .into();
+        let mut t2 = sh("t2", &[]);
+        t2.group_id = Some("g".into());
+        t2.env = vec![("LANG".into(), "id".into())];
+        let (target, hops) = resolve_chain(&t2, &all, &groups, &ei, &ek).unwrap();
+        assert_eq!(hops.len(), 1);
+        assert_eq!(target.env, vec![("LANG".into(), "id".into()), ("TZ".into(), "Asia/Jakarta".into())]);
+    }
+
+    #[test]
+    fn jump_chain_rejects_cycles_missing_and_too_long() {
+        let (e, ei, ek) = (HashMap::new(), HashMap::new(), HashMap::new());
+        let t = sh("t", &["t"]);
+        assert!(resolve_chain(&t, &hosts(std::slice::from_ref(&t)), &e, &ei, &ek).is_err());
+        let t = sh("t", &["b", "b"]);
+        assert!(resolve_chain(&t, &hosts(&[sh("b", &[]), t.clone()]), &e, &ei, &ek).is_err());
+        let t = sh("t", &["x"]);
+        assert!(resolve_chain(&t, &hosts(std::slice::from_ref(&t)), &e, &ei, &ek).is_err());
+        let many: Vec<Host> = (0..6).map(|i| sh(&format!("b{i}"), &[])).collect();
+        let ids: Vec<String> = many.iter().map(|h| h.id.clone()).collect();
+        let t = sh("t", &ids.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut all = many.clone();
+        all.push(t.clone());
+        assert!(resolve_chain(&t, &hosts(&all), &e, &ei, &ek).is_err());
+        let mut local = sh("l", &[]);
+        local.protocol = Protocol::Local;
+        let t = sh("t", &["l"]);
+        assert!(resolve_chain(&t, &hosts(&[local, t.clone()]), &e, &ei, &ek).is_err());
     }
 
     #[test]
