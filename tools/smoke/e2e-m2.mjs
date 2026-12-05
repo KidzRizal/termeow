@@ -183,6 +183,51 @@ if (fs.readFileSync(path.join(WORK, "terima", "salam.txt"), "utf8") !== "halo da
 if (fs.readFileSync(path.join(WORK, "terima", "sub", "besar.bin")).compare(big) !== 0) throw new Error("download besar.bin salah");
 ok("download file + folder (multi-select Ctrl) ke lokal, isi identik");
 
+// resume: server mati di tengah download besar -> sambung ulang -> Ulangi melanjutkan .part
+if (process.env.SSHD_STOP && process.env.SSHD_START) {
+  const { execSync } = await import("node:child_process");
+  const huge = Buffer.alloc(24 * 1024 * 1024);
+  for (let i = 0; i < huge.length; i += 4) huge.writeUInt32LE((i * 2654435761) >>> 0, i);
+  fs.writeFileSync(path.join(sroot, "kirim", "huge.bin"), huge);
+  await c.evaluate(`document.querySelector('[data-testid=sftp-remote] button[title="Muat ulang"]').click()`);
+  await c.waitFor(`${remoteNames}.includes('huge.bin')`, 5000, "huge.bin terlihat");
+  await clickRemote("huge.bin");
+  await c.click("[data-testid=sftp-download]");
+  const sel = `[...document.querySelectorAll('[data-testid=sftp-queue] .transfer')].filter(t => t.textContent.includes('huge.bin')).pop()`;
+  const rateTxt = await c.waitFor(`(() => { const t = ${sel}; const s = t?.textContent ?? ''; return s.includes('/s · ') ? s : null })()`, 20000, "kecepatan + ETA tampil");
+  execSync(process.env.SSHD_STOP, { stdio: "ignore" });
+  await c.waitFor(`${sel}?.dataset.status === 'error'`, 20000, "transfer gagal saat server mati");
+  const part = path.join(WORK, "terima", "huge.bin.part");
+  const partLen = fs.existsSync(part) ? fs.statSync(part).size : 0;
+  if (partLen <= 0 || partLen >= huge.length) throw new Error("tidak ada .part parsial: " + partLen);
+  execSync(process.env.SSHD_START, { stdio: "ignore" });
+  await sleep(800);
+  await c.waitFor(`[...document.querySelectorAll('.sftp .term-banner button')].some(b => b.textContent === 'Sambung ulang')`, 20000, "banner SFTP terputus");
+  const errTxt = await c.evaluate(`(${sel})?.textContent ?? ''`);
+  await c.clickText(".sftp .term-banner button", "Sambung ulang");
+  await c.waitFor(`document.querySelector('[data-testid=sftp-rpath]')?.value && !document.querySelector('.term-banner')`, 20000, "SFTP tersambung ulang");
+  await c.evaluate(`(() => { const t = ${sel}; [...t.querySelectorAll('button')].find(b => b.textContent === 'Ulangi').click(); return 1 })()`);
+  const firstPct = await c.waitFor(`(() => { const t = ${sel}; if (!t || t.dataset.status !== 'running') return null; const w = parseFloat(t.querySelector('.bar > div').style.width); return w > 0 ? w : null })()`, 20000, "progress resume");
+  await c.waitFor(`${sel}?.dataset.status === 'done'`, 60000, "resume selesai");
+  if (fs.readFileSync(path.join(WORK, "terima", "huge.bin")).compare(huge) !== 0) throw new Error("hasil resume berbeda");
+  if (!errTxt.includes("Koneksi terputus") && errTxt) throw new Error("pesan error transfer tidak ramah: " + errTxt);
+  ok(`resume: server mati pada ${(partLen / 1048576).toFixed(1)} MiB, .part disimpan; Ulangi lanjut dari ${firstPct}% (bukan 0); 24 MiB identik [${rateTxt.replace(/\s+/g, " ").slice(0, 70)}]`);
+  fs.rmSync(path.join(sroot, "kirim", "huge.bin"));
+  fs.rmSync(path.join(WORK, "terima", "huge.bin"));
+  // setelah sambung ulang panel kembali ke folder terakhir
+  const back = await c.waitFor(`(() => { const p = document.querySelector('[data-testid=sftp-rpath]').value; const l = document.querySelector('[data-testid=sftp-local] .sftp-path').value; return p === '/kirim' ? [p, l] : null })()`, 5000, "folder terakhir dipulihkan");
+  if (!back[1].endsWith("terima")) throw new Error("panel lokal tidak dipulihkan: " + back[1]);
+  await c.evaluate(`document.querySelector('[data-testid=sftp-remote] button[title="Muat ulang"]').click()`);
+  await c.waitFor(`${remoteNames}.includes('salam.txt')`, 5000, "daftar /kirim segar");
+  // symlink di dev_sshd hanya disimpan di memori server -> buat ulang setelah restart
+  await clickRemote("salam.txt");
+  await c.clickText("[data-testid=sftp-remote] button", "Symlink");
+  await setInput("[data-testid=sftp-dialog-input]", "tautan");
+  await c.clickText(".modal button", "Simpan");
+  await c.waitFor(`${remoteNames}.includes('tautan')`, 5000, "symlink dibuat ulang");
+  ok("setelah sambung ulang panel remote (/kirim) & lokal kembali ke folder terakhir");
+}
+
 // delete dengan konfirmasi
 await c.evaluate(`window.confirm = () => true`);
 await clickRemote("tautan");

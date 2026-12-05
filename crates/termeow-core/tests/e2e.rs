@@ -631,7 +631,12 @@ async fn sftp_browse_ops_and_recursive_transfer() {
     c.send(Command::Sftp {
         session_id: 1,
         req_id: 3,
-        op: SftpOp::Upload { transfer_id: 77, local: src.display().to_string(), remote: "/proj/site".into() },
+        op: SftpOp::Upload {
+            transfer_id: 77,
+            local: src.display().to_string(),
+            remote: "/proj/site".into(),
+            resume: false,
+        },
     });
     let mut progress = 0;
     let done = c
@@ -683,7 +688,12 @@ async fn sftp_browse_ops_and_recursive_transfer() {
     c.send(Command::Sftp {
         session_id: 1,
         req_id: 10,
-        op: SftpOp::Download { transfer_id: 78, remote: "/proj/site".into(), local: dl.display().to_string() },
+        op: SftpOp::Download {
+            transfer_id: 78,
+            remote: "/proj/site".into(),
+            local: dl.display().to_string(),
+            resume: false,
+        },
     });
     let done = c.until(|e| matches!(e, Event::TransferDone { transfer_id: 78, .. }), &mut seen).await;
     assert_eq!(done, Event::TransferDone { transfer_id: 78, error: None, cancelled: false });
@@ -722,7 +732,12 @@ async fn sftp_transfer_cancel_cleans_partial_file() {
     c.send(Command::Sftp {
         session_id: 2,
         req_id: 1,
-        op: SftpOp::Download { transfer_id: 90, remote: "/c/huge.bin".into(), local: dst.display().to_string() },
+        op: SftpOp::Download {
+            transfer_id: 90,
+            remote: "/c/huge.bin".into(),
+            local: dst.display().to_string(),
+            resume: false,
+        },
     });
     // tunggu progress pertama yang > 0 lalu batalkan
     c.until(|e| matches!(e, Event::TransferProgress { transfer_id: 90, done, .. } if *done > 0), &mut seen).await;
@@ -928,4 +943,70 @@ async fn ssh_charset_converts_both_directions() {
     // core mendekode kembali menjadi UTF-8 untuk UI.
     c.send(Command::PtyWrite { session_id: 1, data: "日本\r".as_bytes().to_vec() });
     c.output_contains(1, "echo:日本").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sftp_resume_continues_partial_transfers() {
+    let (port, fp) = start_server(host_key()).await;
+    let root = sftp_root();
+    std::fs::create_dir_all(root.join("r")).unwrap();
+    // data tidak berulang agar offset yang salah langsung terdeteksi
+    let data: Vec<u8> = (0..3_000_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+    std::fs::write(root.join("r/blob.bin"), &data).unwrap();
+    let mut c = Client::new();
+    c.send(Command::SessionOpen { session_id: 3, target: Target::Sftp(ssh(port, &fp)), size: size() });
+    let mut seen = vec![];
+    c.until(|e| matches!(e, Event::SessionReady { session_id: 3, .. }), &mut seen).await;
+
+    // download: .part sisa kegagalan sebelumnya berisi 1,2 MB pertama
+    let tmp = tempfile::tempdir().unwrap();
+    let dst = tmp.path().join("blob.bin");
+    std::fs::write(tmp.path().join("blob.bin.part"), &data[..1_200_000]).unwrap();
+    c.send(Command::Sftp {
+        session_id: 3,
+        req_id: 1,
+        op: SftpOp::Download {
+            transfer_id: 70,
+            remote: "/r/blob.bin".into(),
+            local: dst.display().to_string(),
+            resume: true,
+        },
+    });
+    let done = c.until(|e| matches!(e, Event::TransferDone { transfer_id: 70, .. }), &mut seen).await;
+    assert_eq!(done, Event::TransferDone { transfer_id: 70, error: None, cancelled: false });
+    assert_eq!(std::fs::read(&dst).unwrap(), data, "hasil resume download harus identik");
+    assert!(!tmp.path().join("blob.bin.part").exists());
+
+    // upload: file remote terpotong separuh -> dilanjutkan, bukan ditulis ulang
+    let up_dir = tempfile::tempdir().unwrap();
+    let src = up_dir.path().join("up.bin");
+    std::fs::write(&src, &data).unwrap();
+    std::fs::write(root.join("r/up.bin"), &data[..1_500_000]).unwrap();
+    c.send(Command::Sftp {
+        session_id: 3,
+        req_id: 2,
+        op: SftpOp::Upload {
+            transfer_id: 71,
+            local: src.display().to_string(),
+            remote: "/r/up.bin".into(),
+            resume: true,
+        },
+    });
+    let done = c.until(|e| matches!(e, Event::TransferDone { transfer_id: 71, .. }), &mut seen).await;
+    assert_eq!(done, Event::TransferDone { transfer_id: 71, error: None, cancelled: false });
+    assert_eq!(std::fs::read(root.join("r/up.bin")).unwrap(), data, "hasil resume upload harus identik");
+
+    // resume pada file yang sudah lengkap: dilewati, tetap sukses
+    c.send(Command::Sftp {
+        session_id: 3,
+        req_id: 3,
+        op: SftpOp::Upload {
+            transfer_id: 72,
+            local: src.display().to_string(),
+            remote: "/r/up.bin".into(),
+            resume: true,
+        },
+    });
+    let done = c.until(|e| matches!(e, Event::TransferDone { transfer_id: 72, .. }), &mut seen).await;
+    assert_eq!(done, Event::TransferDone { transfer_id: 72, error: None, cancelled: false });
 }

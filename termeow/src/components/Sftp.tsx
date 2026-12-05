@@ -4,7 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errMsg, m2, onSftpResult, type FileEntry, type LocalEntry, type SftpOp, type SftpReply } from "../api";
 import { useStore, type Pane } from "../store";
 import { t } from "../lib/i18n";
+import { eta, fmtEta } from "../lib/rate";
 import { Icon, Modal, Field } from "./ui";
+
+/** Folder terakhir per pane SFTP: dipakai lagi setelah sambung ulang. */
+const lastPaths = new Map<string, { remote?: string; local?: string }>();
 
 /** Menunggu balasan SFTP untuk req_id tertentu. Balasan bisa tiba SEBELUM invoke
  *  mengembalikan req_id (event vs respons IPC), jadi disimpan dulu di `early`. */
@@ -100,7 +104,7 @@ function SftpPane({ pane, active }: { pane: Pane; active: boolean }) {
   const notify = useStore((s) => s.notify);
   // Selector harus mengembalikan referensi stabil (zustand v5): filter di useMemo.
   const allTransfers = useStore((s) => s.transfers);
-  const transfers = useMemo(() => allTransfers.filter((x) => x.sid === sid), [allTransfers, sid]);
+  const transfers = useMemo(() => allTransfers.filter((x) => x.pane === pane.id), [allTransfers, pane.id]);
   const [rpath, setRpath] = useState<string>("");
   const [rlist, setRlist] = useState<FileEntry[]>([]);
   const [lpath, setLpath] = useState<string>("");
@@ -116,25 +120,34 @@ function SftpPane({ pane, active }: { pane: Pane; active: boolean }) {
     setBusy(true);
     try {
       const r = await must(sid, { op: "list", path: p });
-      if (r.type === "entries") { setRpath(r.path); setRlist(r.entries); setRsel(new Set()); }
+      if (r.type === "entries") {
+        setRpath(r.path); setRlist(r.entries); setRsel(new Set());
+        lastPaths.set(pane.id, { ...lastPaths.get(pane.id), remote: r.path });
+      }
     } catch (e) { notify(errMsg(e), "err"); } finally { setBusy(false); }
-  }, [sid, notify]);
+  }, [sid, notify, pane.id]);
 
   const loadLocal = useCallback(async (p: string | null) => {
     try {
       const [path, list] = await m2.localList(p);
       setLpath(path); setLlist(list); setLsel(new Set());
+      lastPaths.set(pane.id, { ...lastPaths.get(pane.id), local: path });
     } catch (e) { notify(errMsg(e), "err"); }
-  }, [notify]);
+  }, [notify, pane.id]);
 
   useEffect(() => {
     if (pane.status !== "ready" || sid == null || rpath) return;
     (async () => {
+      const prev = lastPaths.get(pane.id)?.remote;
+      if (prev) {
+        const r = await sftp(sid, { op: "list", path: prev });
+        if (r.type === "entries") { setRpath(r.path); setRlist(r.entries); return; }
+      }
       const r = await sftp(sid, { op: "realpath", path: "." });
       loadRemote(r.type === "path" ? r.path : "/");
     })();
-  }, [pane.status, sid, rpath, loadRemote]);
-  useEffect(() => { loadLocal(null); }, [loadLocal]);
+  }, [pane.status, sid, rpath, loadRemote, pane.id]);
+  useEffect(() => { loadLocal(lastPaths.get(pane.id)?.local ?? null); }, [loadLocal, pane.id]);
 
   // refresh panel setelah transfer selesai
   const doneCount = transfers.filter((x) => x.status !== "running").length;
@@ -149,7 +162,7 @@ function SftpPane({ pane, active }: { pane: Pane; active: boolean }) {
     const id = ++nextTransfer;
     const local = dir === "up" ? src : localJoin(dstDir, name);
     const remote = dir === "up" ? remoteJoin(dstDir, name) : src;
-    useStore.setState((s) => ({ transfers: [...s.transfers, { id, sid, dir, name, local, remote, done: 0, total: 0, status: "running" }] }));
+    useStore.setState((s) => ({ transfers: [...s.transfers, { id, sid, pane: pane.id, dir, name, local, remote, done: 0, total: 0, status: "running" }] }));
     await m2.sftpOp(sid, dir === "up" ? { op: "upload", transfer_id: id, local, remote } : { op: "download", transfer_id: id, remote, local });
   };
 
@@ -157,8 +170,9 @@ function SftpPane({ pane, active }: { pane: Pane; active: boolean }) {
     const tr = useStore.getState().transfers.find((x) => x.id === id);
     if (!tr || sid == null) return;
     const nid = ++nextTransfer;
-    useStore.setState((s) => ({ transfers: s.transfers.map((x) => (x.id === id ? { ...x, id: nid, done: 0, total: 0, status: "running", error: undefined } : x)) }));
-    await m2.sftpOp(sid, tr.dir === "up" ? { op: "upload", transfer_id: nid, local: tr.local, remote: tr.remote } : { op: "download", transfer_id: nid, remote: tr.remote, local: tr.local });
+    useStore.setState((s) => ({ transfers: s.transfers.map((x) => (x.id === id ? { ...x, id: nid, sid, done: 0, total: 0, rate: undefined, status: "running", error: undefined } : x)) }));
+    // retry = resume: bagian yang sudah terkirim tidak diulang
+    await m2.sftpOp(sid, tr.dir === "up" ? { op: "upload", transfer_id: nid, local: tr.local, remote: tr.remote, resume: true } : { op: "download", transfer_id: nid, remote: tr.remote, local: tr.local, resume: true });
   };
 
   const removeSelected = async () => {
@@ -254,7 +268,7 @@ function SftpPane({ pane, active }: { pane: Pane; active: boolean }) {
           <div className="sftp-queue-head">
             <b>{t("transfers")}</b>
             <span className="spacer" />
-            <button className="btn small ghost" onClick={() => useStore.setState((s) => ({ transfers: s.transfers.filter((x) => x.sid !== sid || x.status === "running") }))}>{t("close")}</button>
+            <button className="btn small ghost" onClick={() => useStore.setState((s) => ({ transfers: s.transfers.filter((x) => x.pane !== pane.id || x.status === "running") }))}>{t("close")}</button>
           </div>
           {transfers.map((tr) => {
             const pct = tr.total ? Math.round((tr.done / tr.total) * 100) : tr.status === "done" ? 100 : 0;
@@ -263,7 +277,7 @@ function SftpPane({ pane, active }: { pane: Pane; active: boolean }) {
                 <span>{tr.dir === "up" ? "↑" : "↓"} {tr.name}</span>
                 <div className="bar"><div style={{ width: `${pct}%` }} /></div>
                 <span className="dim small">
-                  {tr.status === "running" ? `${fmtSize(tr.done)} / ${fmtSize(tr.total)}`
+                  {tr.status === "running" ? `${fmtSize(tr.done)} / ${fmtSize(tr.total)}${tr.rate?.bps ? ` · ${fmtSize(Math.round(tr.rate.bps))}/s · ${fmtEta(eta(tr.done, tr.total, tr.rate.bps))}` : ""}`
                     : tr.status === "done" ? t("transfer_done")
                     : tr.status === "cancelled" ? t("transfer_cancelled")
                     : tr.error}

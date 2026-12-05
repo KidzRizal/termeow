@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use termeow_proto::{ErrorKind, Event, FileEntry, FileKind, SessionId, SessionInfo, SftpOp, SftpReply, SshTarget};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 const CHUNK: usize = 255 * 1024;
@@ -168,12 +168,12 @@ async fn run_op(ctx: &Arc<Ctx>, s: &SftpSession, op: SftpOp) -> R<SftpReply> {
             s.symlink(link, target).await.map_err(err)?;
             Ok(SftpReply::Done)
         }
-        SftpOp::Upload { transfer_id, local, remote } => {
-            transfer(ctx, transfer_id, upload(ctx, s, transfer_id, &local, &remote)).await;
+        SftpOp::Upload { transfer_id, local, remote, resume } => {
+            transfer(ctx, transfer_id, upload(ctx, s, transfer_id, &local, &remote, resume)).await;
             Ok(SftpReply::Done)
         }
-        SftpOp::Download { transfer_id, remote, local } => {
-            transfer(ctx, transfer_id, download(ctx, s, transfer_id, &remote, &local)).await;
+        SftpOp::Download { transfer_id, remote, local, resume } => {
+            transfer(ctx, transfer_id, download(ctx, s, transfer_id, &remote, &local, resume)).await;
             Ok(SftpReply::Done)
         }
     }
@@ -291,7 +291,7 @@ fn rel_remote(base: &str, rel: &Path) -> String {
     out
 }
 
-async fn upload(ctx: &Arc<Ctx>, s: &SftpSession, id: u64, local: &str, remote: &str) -> Result<(), TErr> {
+async fn upload(ctx: &Arc<Ctx>, s: &SftpSession, id: u64, local: &str, remote: &str, resume: bool) -> Result<(), TErr> {
     let root = PathBuf::from(local);
     let (dirs, files) = tokio::task::spawn_blocking({
         let r = root.clone();
@@ -308,11 +308,31 @@ async fn upload(ctx: &Arc<Ctx>, s: &SftpSession, id: u64, local: &str, remote: &
         }
     }
     let mut buf = vec![0u8; CHUNK];
-    for (rel, _) in &files {
+    for (rel, len) in &files {
         let lp = if rel.as_os_str().is_empty() { root.clone() } else { root.join(rel) };
         let rp = rel_remote(remote, rel);
+        // resume: lanjut dari ukuran file remote (bila tidak lebih besar dari lokal)
+        let have = if resume {
+            match s.metadata(rp.clone()).await {
+                Ok(a) if a.file_type() == FileType::File && a.size.unwrap_or(0) <= *len => a.size.unwrap_or(0),
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        if resume && have == *len && have > 0 {
+            p.add(have, &rp)?;
+            continue;
+        }
         let mut src = tokio::fs::File::open(&lp).await?;
-        let mut dst = s.open_with_flags(rp.clone(), OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE).await?;
+        let flags =
+            if have > 0 { OpenFlags::WRITE } else { OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE };
+        let mut dst = s.open_with_flags(rp.clone(), flags).await?;
+        if have > 0 {
+            src.seek(std::io::SeekFrom::Start(have)).await?;
+            dst.seek(std::io::SeekFrom::Start(have)).await?;
+            p.add(have, &rp)?;
+        }
         loop {
             let n = src.read(&mut buf).await?;
             if n == 0 {
@@ -379,7 +399,14 @@ pub fn safe_local_join(base: &Path, rel: &str) -> Option<PathBuf> {
     Some(p)
 }
 
-async fn download(ctx: &Arc<Ctx>, s: &SftpSession, id: u64, remote: &str, local: &str) -> Result<(), TErr> {
+async fn download(
+    ctx: &Arc<Ctx>,
+    s: &SftpSession,
+    id: u64,
+    remote: &str,
+    local: &str,
+    resume: bool,
+) -> Result<(), TErr> {
     let (dirs, files) = walk_remote(s, remote).await?;
     let total = files.iter().map(|f| f.1).sum();
     let mut p = Progress { ctx, id, done: 0, total, last: Instant::now() };
@@ -390,16 +417,32 @@ async fn download(ctx: &Arc<Ctx>, s: &SftpSession, id: u64, remote: &str, local:
         tokio::fs::create_dir_all(lp).await?;
     }
     let mut buf = vec![0u8; CHUNK];
-    for (rel, _) in &files {
+    for (rel, len) in &files {
         let lp = safe_local_join(&base, rel).ok_or_else(|| TErr::Failed(format!("nama tidak aman: {rel}")))?;
         let rp = if rel.is_empty() { remote.to_string() } else { join_remote(remote, rel) };
-        let mut src = s.open(rp.clone()).await?;
         // tulis ke .part lalu rename: file setengah jadi tidak menimpa yang lama
         let part = lp.with_extension(match lp.extension() {
             Some(e) => format!("{}.part", e.to_string_lossy()),
             None => "part".into(),
         });
-        let mut dst = tokio::fs::File::create(&part).await?;
+        if resume && tokio::fs::metadata(&lp).await.map(|m| m.is_file() && m.len() == *len).unwrap_or(false) {
+            // sudah selesai pada percobaan sebelumnya
+            p.add(*len, &rp)?;
+            continue;
+        }
+        let have = if resume {
+            tokio::fs::metadata(&part).await.ok().filter(|m| m.is_file() && m.len() <= *len).map_or(0, |m| m.len())
+        } else {
+            0
+        };
+        let mut src = s.open(rp.clone()).await?;
+        let mut dst = if have > 0 {
+            src.seek(std::io::SeekFrom::Start(have)).await?;
+            p.add(have, &rp)?;
+            tokio::fs::OpenOptions::new().append(true).open(&part).await?
+        } else {
+            tokio::fs::File::create(&part).await?
+        };
         let r: Result<(), TErr> = async {
             loop {
                 let n = src.read(&mut buf).await?;
@@ -414,9 +457,14 @@ async fn download(ctx: &Arc<Ctx>, s: &SftpSession, id: u64, remote: &str, local:
         }
         .await;
         drop(dst);
-        if let Err(e) = r {
-            let _ = tokio::fs::remove_file(&part).await;
-            return Err(e);
+        match r {
+            // dibatalkan pengguna: buang sisa; gagal (mis. koneksi putus): simpan untuk resume
+            Err(TErr::Cancelled) => {
+                let _ = tokio::fs::remove_file(&part).await;
+                return Err(TErr::Cancelled);
+            }
+            Err(e) => return Err(e),
+            Ok(()) => {}
         }
         tokio::fs::rename(&part, &lp).await?;
     }

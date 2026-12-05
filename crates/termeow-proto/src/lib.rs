@@ -138,11 +138,18 @@ pub enum SftpOp {
         transfer_id: u64,
         local: String,
         remote: String,
+        /// Lanjutkan transfer sebelumnya: file remote yang lebih pendek dilanjutkan
+        /// dari ukurannya, file berukuran sama dilewati.
+        #[serde(default)]
+        resume: bool,
     },
     Download {
         transfer_id: u64,
         remote: String,
         local: String,
+        /// Lanjutkan dari `.part` yang tersisa dari kegagalan sebelumnya.
+        #[serde(default)]
+        resume: bool,
     },
 }
 

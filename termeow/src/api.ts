@@ -179,8 +179,8 @@ export type SftpOp =
   | { op: "rename"; from: string; to: string }
   | { op: "chmod"; path: string; mode: number }
   | { op: "symlink"; target: string; link: string }
-  | { op: "upload"; transfer_id: number; local: string; remote: string }
-  | { op: "download"; transfer_id: number; remote: string; local: string };
+  | { op: "upload"; transfer_id: number; local: string; remote: string; resume?: boolean }
+  | { op: "download"; transfer_id: number; remote: string; local: string; resume?: boolean };
 export type SftpReply =
   | { type: "done" }
   | { type: "path"; path: string }

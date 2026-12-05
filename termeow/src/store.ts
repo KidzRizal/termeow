@@ -1,3 +1,4 @@
+import type { RateState } from "./lib/rate";
 import { create } from "zustand";
 import { api, type AllData, type Prompt, type SessionEvent, type Settings } from "./api";
 import { leaves, nid, remove, split, type Dir, type PaneNode } from "./lib/layout";
@@ -29,12 +30,16 @@ export type View = "hosts" | "snippets" | "forwards" | "keys" | "known" | "setti
 export interface Transfer {
   id: number;
   sid: number;
+  /** pane SFTP pemilik; tetap sama saat sesi tersambung ulang (sid berubah) */
+  pane: string;
   dir: "up" | "down";
   name: string;
   local: string;
   remote: string;
   done: number;
   total: number;
+  /** estimasi kecepatan (byte/detik, EWMA) */
+  rate?: RateState;
   status: "running" | "done" | "error" | "cancelled";
   error?: string;
 }

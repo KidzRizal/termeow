@@ -14,6 +14,7 @@ import { ForwardsPanel, SnippetsPanel, noteEarlyForward, startForward } from "./
 import { m2 } from "./api";
 import { PromptDialog } from "./components/PromptDialog";
 import { DeepLinkDialog } from "./components/DeepLinkDialog";
+import { transferError, updateRate } from "./lib/rate";
 import { Icon, Modal } from "./components/ui";
 
 type Phase = "loading" | "create" | "locked" | "recovery" | "ready";
@@ -87,6 +88,8 @@ export function App() {
           case "exit":
             s.dropPromptsFor(e.sid);
             if (pane) s.updatePane(pane.id, { status: "exited", message: e.reason, lost: e.lost });
+            // transfer yang masih berjalan di sesi ini gagal; Ulangi = resume setelah tersambung
+            useStore.setState((st) => ({ transfers: st.transfers.map((x) => (x.sid === e.sid && x.status === "running" ? { ...x, status: "error", error: t("transfer_conn_lost") } : x)) }));
             break;
           case "prompt":
             s.pushPrompt({ sid: e.sid, promptId: e.prompt_id, prompt: e.prompt, paneTitle: pane?.title ?? "" });
@@ -97,9 +100,9 @@ export function App() {
         }
       }),
       onTransfer(
-        (p) => useStore.setState((s) => ({ transfers: s.transfers.map((x) => (x.id === p.id ? { ...x, done: p.done, total: p.total } : x)) })),
+        (p) => useStore.setState((s) => ({ transfers: s.transfers.map((x) => (x.id === p.id ? { ...x, done: p.done, total: p.total, rate: updateRate(x.rate, p.done, performance.now()) } : x)) })),
         (d) => useStore.setState((s) => ({
-          transfers: s.transfers.map((x) => (x.id === d.id ? { ...x, status: d.cancelled ? "cancelled" : d.error ? "error" : "done", error: d.error ?? undefined, done: d.error || d.cancelled ? x.done : Math.max(x.total, x.done), total: Math.max(x.total, x.done) } : x)),
+          transfers: s.transfers.map((x) => (x.id === d.id ? { ...x, status: d.cancelled ? "cancelled" : d.error ? "error" : "done", error: d.error ? transferError(d.error) : undefined, done: d.error || d.cancelled ? x.done : Math.max(x.total, x.done), total: Math.max(x.total, x.done) } : x)),
         })),
       ).then((u) => () => u.forEach((f) => f())),
       onForward((e) => useStore.setState((s) => {

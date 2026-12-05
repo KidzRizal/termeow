@@ -141,6 +141,13 @@ impl russh_sftp::server::Handler for FsSftp {
     }
 
     async fn read(&mut self, id: u32, handle: SftpHandle, offset: u64, len: u32) -> Result<Data, Self::Error> {
+        // khusus uji manual/smoke: perlambat download agar progress & putus koneksi bisa diamati
+        if let Some(kbps) =
+            std::env::var("DEV_SSHD_THROTTLE_KBPS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|v| *v > 0)
+        {
+            let ms = (len.min(256 * 1024) as u64) * 1000 / (kbps * 1024);
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        }
         let f = self.files.get_mut(&hstr(&handle)).ok_or(StatusCode::Failure)?;
         f.seek(SeekFrom::Start(offset)).map_err(io_code)?;
         let mut buf = vec![0u8; len.min(256 * 1024) as usize];

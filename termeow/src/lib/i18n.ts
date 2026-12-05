@@ -240,6 +240,9 @@ const id = {
   ssh_handler_hint: "Link selalu meminta konfirmasi; tidak pernah tersambung otomatis.",
   charset: "Encoding terminal",
   charset_hint: "Untuk server lama yang tidak memakai UTF-8.",
+  transfer_conn_lost: "Koneksi terputus. Sambung ulang lalu tekan Ulangi untuk melanjutkan.",
+  transfer_not_found: "File atau folder tidak ditemukan.",
+  transfer_denied: "Akses ditolak oleh sistem file.",
 };
 type Dict = typeof id;
 const en: Dict = {
@@ -327,6 +330,7 @@ const en: Dict = {
   link_invalid: "Invalid link: {msg}", link_unknown_host: "The host in the link was not found in the vault.", link_username: "Username",
   ssh_handler: "Open ssh:// links with Termeow", ssh_handler_hint: "Links always ask for confirmation; they never connect automatically.",
   charset: "Terminal encoding", charset_hint: "For legacy servers that do not use UTF-8.",
+  transfer_conn_lost: "Connection lost. Reconnect, then press Retry to resume.", transfer_not_found: "File or folder not found.", transfer_denied: "Permission denied by the file system.",
 };
 
 export type Key = keyof Dict;
