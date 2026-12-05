@@ -358,7 +358,7 @@ fn read_import_file(app: &AppHandle) -> AppResult<Option<(String, String)>> {
     let Some(p) = app
         .dialog()
         .file()
-        .add_filter("ssh_config / PuTTY .reg / CSV", &["*", "reg", "csv", "txt"])
+        .add_filter("ssh_config / PuTTY .reg / SecureCRT .xml .ini / CSV", &["*", "reg", "xml", "ini", "csv", "txt"])
         .blocking_pick_file()
     else {
         return Ok(None);
@@ -386,13 +386,15 @@ pub async fn import_pick(
     let picked = tauri::async_runtime::spawn_blocking(move || read_import_file(&app2))
         .await
         .map_err(|e| AppError::new("internal", e.to_string()))??;
-    let Some((_path, text)) = picked else { return Ok(None) };
+    let Some((path, text)) = picked else { return Ok(None) };
     let fmt = match termeow_import::detect(&text) {
         termeow_import::Format::SshConfig => "ssh_config",
         termeow_import::Format::PuttyReg => "putty",
+        termeow_import::Format::SecureCrtXml | termeow_import::Format::SecureCrtIni => "securecrt",
         termeow_import::Format::Csv => "csv",
     };
-    let res = termeow_import::import(&text);
+    let stem = std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let res = termeow_import::import_named(&text, &stem);
     let existing: Vec<(String, u16)> = st.with_vault(|v| {
         Ok(v.list::<v::Host>()?.into_iter().map(|h| (h.address.to_lowercase(), h.port.unwrap_or(22))).collect())
     })?;

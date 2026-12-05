@@ -6,6 +6,7 @@
 
 pub mod csv;
 pub mod putty;
+pub mod securecrt;
 pub mod ssh_config;
 
 /// Host hasil impor (belum punya id vault).
@@ -50,6 +51,8 @@ impl ImportResult {
 pub enum Format {
     SshConfig,
     PuttyReg,
+    SecureCrtXml,
+    SecureCrtIni,
     Csv,
 }
 
@@ -60,6 +63,10 @@ pub fn detect(text: &str) -> Format {
         || t.contains("\\SimonTatham\\PuTTY\\Sessions\\")
     {
         Format::PuttyReg
+    } else if securecrt::detect_xml(t) {
+        Format::SecureCrtXml
+    } else if securecrt::detect_ini(t) {
+        Format::SecureCrtIni
     } else if t.lines().next().is_some_and(|l| l.contains(',') && l.to_ascii_lowercase().contains("host")) {
         Format::Csv
     } else {
@@ -71,7 +78,18 @@ pub fn import(text: &str) -> ImportResult {
     match detect(text) {
         Format::SshConfig => ssh_config::parse(text),
         Format::PuttyReg => putty::parse_reg(text),
+        Format::SecureCrtXml => securecrt::parse_xml(text),
+        // file .ini tunggal tanpa nama: pemanggil sebaiknya memakai `import_named`
+        Format::SecureCrtIni => securecrt::parse_ini(text, "securecrt", &[]),
         Format::Csv => csv::parse(text),
+    }
+}
+
+/// Seperti [`import`], dengan nama file (tanpa ekstensi) sebagai alias sesi .ini SecureCRT.
+pub fn import_named(text: &str, file_stem: &str) -> ImportResult {
+    match detect(text) {
+        Format::SecureCrtIni => securecrt::parse_ini(text, file_stem, &[]),
+        _ => import(text),
     }
 }
 
