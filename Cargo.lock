@@ -5598,6 +5598,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "termeow-import"
+version = "0.1.0"
+
+[[package]]
 name = "termeow-proto"
 version = "0.1.0"
 dependencies = [

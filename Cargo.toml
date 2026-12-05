@@ -5,6 +5,7 @@ members = [
     "crates/termeow-crypto",
     "crates/termeow-vault",
     "crates/termeow-core",
+    "crates/termeow-import",
     "termeow/src-tauri",
 ]
 
@@ -21,6 +22,7 @@ termeow-proto = { path = "crates/termeow-proto" }
 termeow-crypto = { path = "crates/termeow-crypto" }
 termeow-vault = { path = "crates/termeow-vault" }
 termeow-core = { path = "crates/termeow-core" }
+termeow-import = { path = "crates/termeow-import" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
