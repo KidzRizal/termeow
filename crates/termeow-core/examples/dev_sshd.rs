@@ -4,6 +4,10 @@
 //!   cargo run -p termeow-core --example dev_sshd -- 2222
 //!   login: meow / purr-purr-123   (atau user "otp" + kode 424242 via keyboard-interactive)
 //!   host key disimpan di ./dev_sshd_host_key agar fingerprint stabil.
+//!   SFTP: root = ./dev_sshd_sftp (dibuat otomatis); direct-tcpip & tcpip-forward aktif.
+
+#[path = "../tests/support/fs_sftp.rs"]
+mod fs_sftp;
 
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use russh::keys::{Algorithm, HashAlg, PrivateKey};
@@ -27,6 +31,13 @@ struct Pty {
 struct Conn {
     ptys: Arc<Mutex<HashMap<ChannelId, Pty>>>,
     size: (u16, u16),
+    channels: HashMap<ChannelId, Channel<Msg>>,
+}
+
+fn sftp_root() -> std::path::PathBuf {
+    let p = std::path::PathBuf::from("dev_sshd_sftp");
+    let _ = std::fs::create_dir_all(&p);
+    p
 }
 
 fn shell() -> String {
@@ -73,12 +84,84 @@ impl server::Handler for Conn {
 
     async fn channel_open_session(
         &mut self,
-        _c: Channel<Msg>,
+        c: Channel<Msg>,
         reply: server::ChannelOpenHandle,
         _s: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.channels.insert(c.id(), c);
         reply.accept().await;
         Ok(())
+    }
+
+    async fn subsystem_request(
+        &mut self,
+        channel: ChannelId,
+        name: &str,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        match (name, self.channels.remove(&channel)) {
+            ("sftp", Some(ch)) => {
+                println!("subsystem sftp");
+                session.channel_success(channel)?;
+                let fs = fs_sftp::FsSftp::new(sftp_root(), Default::default());
+                tokio::spawn(russh_sftp::server::run(ch.into_stream(), fs));
+            }
+            _ => session.channel_failure(channel)?,
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host: &str,
+        port: u32,
+        _oa: &str,
+        _op: u32,
+        reply: server::ChannelOpenHandle,
+        _s: &mut Session,
+    ) -> Result<(), Self::Error> {
+        println!("direct-tcpip -> {host}:{port}");
+        match tokio::net::TcpStream::connect((host, port as u16)).await {
+            Ok(mut sock) => {
+                reply.accept().await;
+                tokio::spawn(async move {
+                    let mut st = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut st, &mut sock).await;
+                });
+            }
+            Err(_) => reply.reject(russh::ChannelOpenFailure::ConnectFailed).await,
+        }
+        Ok(())
+    }
+
+    async fn tcpip_forward(
+        &mut self,
+        address: &str,
+        port: &mut u32,
+        session: &mut Session,
+    ) -> Result<bool, Self::Error> {
+        let l = tokio::net::TcpListener::bind((address, *port as u16)).await?;
+        let bound = l.local_addr()?.port() as u32;
+        println!("tcpip-forward {address}:{bound}");
+        *port = bound;
+        let h = session.handle();
+        let addr = address.to_string();
+        tokio::spawn(async move {
+            while let Ok((mut sock, peer)) = l.accept().await {
+                let (h, addr) = (h.clone(), addr.clone());
+                tokio::spawn(async move {
+                    if let Ok(ch) =
+                        h.channel_open_forwarded_tcpip(addr, bound, peer.ip().to_string(), peer.port() as u32).await
+                    {
+                        let mut st = ch.into_stream();
+                        let _ = tokio::io::copy_bidirectional(&mut st, &mut sock).await;
+                    }
+                });
+            }
+        });
+        Ok(true)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -151,7 +234,20 @@ impl server::Handler for Conn {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
-        let _ = session.data(channel, format!("exec: {}\r\n", String::from_utf8_lossy(data)).into_bytes());
+        let cmd = String::from_utf8_lossy(data).to_string();
+        // simulasi install public key (KEY-03): tulis ke ./dev_sshd_authorized_keys
+        if cmd.contains("authorized_keys") && cmd.contains("TERMEOW_KEY_OK") {
+            if let Some(k) = cmd.split("grep -qxF '").nth(1).and_then(|r| r.split('\'').next()) {
+                let path = std::path::Path::new("dev_sshd_authorized_keys");
+                let cur = std::fs::read_to_string(path).unwrap_or_default();
+                if !cur.lines().any(|l| l == k) {
+                    std::fs::write(path, format!("{cur}{k}\n")).ok();
+                }
+                let _ = session.data(channel, b"TERMEOW_KEY_OK\n".to_vec());
+            }
+        } else {
+            let _ = session.data(channel, format!("exec: {cmd}\r\n").into_bytes());
+        }
         session.exit_status_request(channel, 0)?;
         session.eof(channel)?;
         session.close(channel)?;
