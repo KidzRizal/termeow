@@ -7,3 +7,4 @@ termeow/src-tauri/binaries/
 *.log
 *.tsbuildinfo
 dev_sshd_host_key
+/target-linux

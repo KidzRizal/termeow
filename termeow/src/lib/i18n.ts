@@ -254,6 +254,21 @@ const id = {
   crash_send_now: "Kirim sekarang",
   crash_sent: "{n} laporan terkirim",
   crash_clear: "Hapus",
+  update_title: "Pembaruan",
+  update_auto: "Periksa dan unduh pembaruan otomatis",
+  update_beta: "Ikut kanal beta",
+  update_check: "Periksa sekarang",
+  update_checking: "Memeriksa pembaruan…",
+  update_up_to_date: "Termeow sudah versi terbaru.",
+  update_downloading: "Mengunduh versi {v} ({p}%)…",
+  update_ready: "Termeow {v} siap dipasang.",
+  update_error: "Gagal memeriksa pembaruan: {msg}",
+  update_notes: "Catatan rilis",
+  update_restart: "Restart untuk update",
+  update_on_exit: "Pasang saat keluar",
+  update_sessions_active: "Masih ada sesi aktif; sesi akan terputus.",
+  update_restart_anyway: "Tetap restart",
+  later: "Nanti",
 };
 type Dict = typeof id;
 const en: Dict = {
@@ -346,6 +361,12 @@ const en: Dict = {
   crash_dsn: "Server DSN", crash_dsn_hint: "DSN of a Sentry or self-hosted GlitchTip project.", crash_need_dsn: "Enter a DSN first.",
   crash_enable: "Send crash reports", crash_scrub_hosts: "Mask hostnames and IP addresses in reports",
   crash_pending: "{n} report(s) stored on this device", crash_send_now: "Send now", crash_sent: "{n} report(s) sent", crash_clear: "Delete",
+  update_title: "Updates", update_auto: "Check for and download updates automatically", update_beta: "Join the beta channel",
+  update_check: "Check now", update_checking: "Checking for updates…", update_up_to_date: "Termeow is up to date.",
+  update_downloading: "Downloading version {v} ({p}%)…", update_ready: "Termeow {v} is ready to install.",
+  update_error: "Update check failed: {msg}", update_notes: "Release notes", update_restart: "Restart to update",
+  update_on_exit: "Install on exit", update_sessions_active: "Sessions are still active and will be disconnected.",
+  update_restart_anyway: "Restart anyway", later: "Later",
 };
 
 export type Key = keyof Dict;

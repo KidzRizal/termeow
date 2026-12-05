@@ -14,6 +14,7 @@ import { ForwardsPanel, SnippetsPanel, noteEarlyForward, startForward } from "./
 import { m2 } from "./api";
 import { PromptDialog } from "./components/PromptDialog";
 import { DeepLinkDialog } from "./components/DeepLinkDialog";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { transferError, updateRate } from "./lib/rate";
 import { Icon, Modal } from "./components/ui";
 
@@ -226,6 +227,7 @@ export function App() {
         )}
         <StatusBar />
       </main>
+      <UpdateBanner />
       {link && <DeepLinkDialog link={link} onClose={() => setLink(null)} onHost={connectHost} onQuick={quick} />}
       {st.prompts[0] && <PromptDialog key={st.prompts[0].promptId} p={st.prompts[0]} />}
       {st.paletteOpen && <Palette onClose={() => useStore.setState({ paletteOpen: false })} onHost={connectHost} onLocal={openLocal} onQuick={quick} onLock={lock} />}

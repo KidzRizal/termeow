@@ -299,6 +299,11 @@ pub struct Settings {
     /// Samarkan hostname/IP di laporan (default ya).
     #[serde(default = "yes")]
     pub crash_scrub_hosts: bool,
+    /// Auto update (PLT-01): default aktif, kanal stable.
+    #[serde(default = "yes")]
+    pub auto_update: bool,
+    #[serde(default)]
+    pub update_beta: bool,
 }
 
 fn yes() -> bool {
@@ -332,6 +337,8 @@ impl Default for Settings {
             crash_reports: false,
             crash_dsn: None,
             crash_scrub_hosts: true,
+            auto_update: true,
+            update_beta: false,
         }
     }
 }

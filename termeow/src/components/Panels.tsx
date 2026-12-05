@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BackupSection, InstallKeyDialog } from "./M2Panels";
 import { crashApi, links } from "../api";
+import { UpdateSettings } from "./UpdateBanner";
 import { api, errCode, errMsg, type AppInfo, type Identity, type IdentityInput, type RecoveryChallenge, type SecurityMode, type Settings, type VaultStatus } from "../api";
 import { useStore } from "../store";
 import { LANGS, setLang, t } from "../lib/i18n";
@@ -346,6 +347,7 @@ export function SettingsPanel({ info, dataDir, status, onStatus }: { info: AppIn
         </div>
         <SshHandlerToggle />
         <BackupSection />
+        <UpdateSettings enabled={s.auto_update} beta={s.update_beta} update={update} />
         <CrashSection s={s} update={update} />
         <h3 className="section-title">{t("about")}</h3>
         <p className="small">Termeow {info?.version} · {info?.os}</p>

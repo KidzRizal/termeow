@@ -14,6 +14,7 @@ mod kit;
 mod m2;
 mod oslock;
 mod supervisor;
+mod updater;
 
 use std::sync::Arc;
 use tauri::Manager;
@@ -41,6 +42,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let data_dir = commands::data_dir(app.handle())?;
             crash::init(data_dir.clone());
@@ -56,6 +58,7 @@ pub fn run() {
             app.manage(m2::PendingRestore(Default::default()));
             supervisor::start(app.handle().clone(), state.clone());
             commands::start_autolock(app.handle().clone(), state);
+            updater::start(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -99,6 +102,10 @@ pub fn run() {
             commands::prompt_answer,
             commands::secret_reveal,
             deeplink::deeplink_take,
+            updater::update_status,
+            updater::update_check,
+            updater::update_install,
+            updater::update_on_exit,
             crash::crash_status,
             crash::crash_send_now,
             crash::crash_clear,
@@ -126,6 +133,11 @@ pub fn run() {
             m2::backup_open,
             m2::backup_restore,
         ])
-        .run(tauri::generate_context!())
-        .expect("gagal menjalankan Termeow");
+        .build(tauri::generate_context!())
+        .expect("gagal menjalankan Termeow")
+        .run(|app, ev| {
+            if let tauri::RunEvent::Exit = ev {
+                updater::on_app_exit(app);
+            }
+        });
 }

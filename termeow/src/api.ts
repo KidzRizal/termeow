@@ -72,6 +72,8 @@ export interface Settings {
   crash_reports: boolean;
   crash_dsn: string | null;
   crash_scrub_hosts: boolean;
+  auto_update: boolean;
+  update_beta: boolean;
 }
 export interface VaultStatus {
   exists: boolean;
@@ -225,6 +227,23 @@ export const m2 = {
 export type DeepLink =
   | { kind: "ssh"; user: string | null; host: string; port: number; password_dropped: boolean }
   | { kind: "host"; id: string };
+export type UpdateState =
+  | { state: "disabled"; reason: string }
+  | { state: "idle" }
+  | { state: "checking" }
+  | { state: "up_to_date"; checked_at: number }
+  | { state: "downloading"; version: string; done: number; total: number | null }
+  | { state: "ready"; version: string; notes: string | null }
+  | { state: "error"; message: string };
+export const updates = {
+  status: () => invoke<UpdateState>("update_status"),
+  check: () => invoke<UpdateState>("update_check"),
+  install: (force: boolean) => invoke<void>("update_install", { force }),
+  onExit: (enabled: boolean) => invoke<void>("update_on_exit", { enabled }),
+};
+export function onUpdateState(cb: (s: UpdateState) => void): Promise<UnlistenFn> {
+  return listen<UpdateState>("update-state", (e) => cb(e.payload));
+}
 export const crashApi = {
   status: () => invoke<{ pending: number; dir: string }>("crash_status"),
   sendNow: () => invoke<number>("crash_send_now"),

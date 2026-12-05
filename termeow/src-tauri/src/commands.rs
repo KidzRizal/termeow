@@ -76,6 +76,10 @@ impl AppState {
         self.sessions.lock().unwrap().remove(&sid);
     }
 
+    pub fn session_count(&self) -> usize {
+        self.sessions.lock().unwrap().len()
+    }
+
     pub fn drain_sessions(&self) -> Vec<SessionId> {
         self.sessions.lock().unwrap().drain().collect()
     }
@@ -700,7 +704,9 @@ pub fn delete_known_host(state: S<'_>, id: String) -> AppResult<()> {
 
 #[tauri::command]
 pub fn get_settings(state: S<'_>) -> AppResult<v::Settings> {
-    state.with_vault(|v| Ok(v.settings()))
+    let s = state.with_vault(|v| Ok(v.settings()))?;
+    crate::updater::remember(s.auto_update, s.update_beta);
+    Ok(s)
 }
 
 #[tauri::command]
@@ -719,6 +725,7 @@ pub fn save_settings(state: S<'_>, settings: v::Settings) -> AppResult<()> {
     if settings.crash_reports && settings.crash_dsn.is_none() {
         return Err(AppError::invalid("Isi DSN server crash report (Sentry/GlitchTip) untuk mengaktifkan"));
     }
+    crate::updater::remember(settings.auto_update, settings.update_beta);
     let consent = crate::crash::Consent {
         enabled: settings.crash_reports,
         dsn: settings.crash_dsn.clone(),
