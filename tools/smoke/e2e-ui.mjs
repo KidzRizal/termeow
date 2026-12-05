@@ -43,10 +43,14 @@ await c.waitFor(`document.body.innerText.includes('Buat vault')`, 20000, "layar 
 await c.type(".card input[type=password]", PW);
 await c.evaluate(`document.querySelectorAll('.card input[type=password]')[1].focus()`);
 await c.send("Input.insertText", { text: PW });
+const storeOk = await c.evaluate(`!!document.querySelector('.mode-pick')`);
+if (storeOk) await c.evaluate(`document.querySelectorAll('.mode-opt input')[0].click()`); // Standard
 await c.clickText("button", "Buat vault");
 const words = await c.waitFor(`(() => { const l = document.querySelector('[data-testid=recovery-words]'); return l ? [...l.querySelectorAll('li')].map(li => li.textContent.replace(/^\\d+\\.\\s*/, '').trim()) : null })()`, 30000, "recovery words");
 if (words.length !== 24) throw new Error("recovery key bukan 24 kata: " + words.length);
-ok(`vault dibuat, recovery key 24 kata (${words[0]} … ${words[23]})`);
+ok(`vault dibuat (mode ${storeOk ? "Standard" : "Protected"}), recovery key 24 kata (${words[0]} … ${words[23]})`);
+await c.waitFor(`document.querySelectorAll('svg.qr path').length === 1 && document.querySelector('svg.qr path').getAttribute('d').length > 200`, 5000, "QR recovery");
+ok("QR recovery key dirender");
 await c.screenshot(`${SHOTS}/01-recovery.png`);
 
 await c.clickText("button", "Saya sudah mencatatnya");
@@ -170,6 +174,28 @@ await c.waitFor(`document.querySelector('.tab.active .dot-ok')`, 15000, "ready t
 const hadPrompt = await c.evaluate(`!!document.querySelector('[data-testid=fp]')`);
 if (hadPrompt) throw new Error("dialog host key muncul lagi padahal sudah dikenal");
 ok("koneksi kedua langsung tanpa prompt host key (known_hosts dari vault)");
+
+// 8b. auto-reconnect: matikan dev_sshd, tunggu banner, nyalakan lagi
+if (process.env.SSHD_RESTART) {
+  const { execSync } = await import("node:child_process");
+  const marker = "SCROLLBACK-MARKER-" + Date.now();
+  await c.evaluate(`[...document.querySelectorAll('.tab-body')].find(b => b.style.display !== 'none').querySelector('.xterm-helper-textarea').focus()`);
+  await c.send("Input.insertText", { text: `echo ${marker}` });
+  await c.key("Enter", "Enter", 0, "\r");
+  const activeRows = `[...document.querySelectorAll('.tab-body')].find(b => b.style.display !== 'none').querySelector('.xterm-rows').innerText`;
+  await c.waitFor(`${activeRows}.split('${marker}').length > 2`, 8000, "marker echo");
+  execSync(process.env.SSHD_STOP, { stdio: "ignore" });
+  await c.waitFor(`!!document.querySelector('[data-testid=reconnect-banner]')`, 20000, "banner reconnect");
+  const txt = await c.evaluate(`document.querySelector('[data-testid=reconnect-banner]').textContent`);
+  ok(`koneksi putus terdeteksi: "${txt.slice(0, 60)}…"`);
+  await sleep(2500); // satu percobaan gagal (server mati) -> tetap dijadwalkan ulang
+  await c.waitFor(`!!document.querySelector('[data-testid=reconnect-banner]')`, 20000, "banner tetap ada setelah percobaan gagal");
+  execSync(process.env.SSHD_START, { stdio: "ignore" });
+  await c.waitFor(`document.querySelector('.tab.active .dot-ok') && !document.querySelector('[data-testid=reconnect-banner]')`, 45000, "tersambung ulang");
+  const kept = await c.evaluate(`${activeRows}.includes('${marker}')`);
+  if (!kept) throw new Error("scrollback hilang setelah reconnect");
+  ok("tersambung ulang otomatis; scrollback lama tetap ada");
+}
 
 // 9. command palette
 await c.key("k", "KeyK", 2);

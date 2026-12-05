@@ -59,11 +59,14 @@ export interface Settings {
   auto_lock_minutes: number;
   default_local_shell: string | null;
   recovery_confirmed: boolean;
+  lock_on_os_lock: boolean;
 }
 export interface VaultStatus {
   exists: boolean;
   unlocked: boolean;
   mode: SecurityMode | null;
+  store_available: boolean;
+  store_name: string;
   retry_after_secs: number | null;
   pending_recovery_confirm: boolean;
   data_dir: string;
@@ -87,7 +90,7 @@ export type ErrorKind =
 export type SessionEvent =
   | { type: "ready"; sid: number; banner: string | null }
   | { type: "error"; sid: number; kind: ErrorKind; message: string }
-  | { type: "exit"; sid: number; status: number | null; reason: string }
+  | { type: "exit"; sid: number; status: number | null; reason: string; lost: boolean }
   | { type: "prompt"; sid: number; prompt_id: number; prompt: Prompt }
   | { type: "host_key_saved"; sid: number; host: string; port: number; fingerprint: string };
 
@@ -109,7 +112,12 @@ export function errCode(e: unknown): string | undefined {
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
-  vaultCreate: (password: string) => invoke<RecoveryChallenge>("vault_create", { password }),
+  vaultCreate: (password: string, mode: SecurityMode) => invoke<RecoveryChallenge>("vault_create", { password, mode }),
+  vaultUnlockOs: () => invoke<void>("vault_unlock_os"),
+  vaultSetMode: (password: string, mode: SecurityMode) => invoke<void>("vault_set_mode", { password, mode }),
+  recoveryQr: () => invoke<[number, boolean[]]>("recovery_qr"),
+  saveEmergencyKit: (lang: string) => invoke<string | null>("save_emergency_kit", { lang }),
+  secretCopy: (kind: "host" | "identity", id: string, password: string) => invoke<void>("secret_copy", { kind, id, password }),
   vaultConfirmRecovery: (answers: string[]) => invoke<void>("vault_confirm_recovery", { answers }),
   vaultUnlock: (password: string) => invoke<RecoveryChallenge | null>("vault_unlock", { password }),
   vaultUnlockRecovery: (words: string, newPassword: string) =>

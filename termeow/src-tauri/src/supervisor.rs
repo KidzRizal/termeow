@@ -25,7 +25,7 @@ struct OutputPayload {
 enum UiEvent {
     Ready { sid: SessionId, banner: Option<String> },
     Error { sid: SessionId, kind: termeow_proto::ErrorKind, message: String },
-    Exit { sid: SessionId, status: Option<i32>, reason: String },
+    Exit { sid: SessionId, status: Option<i32>, reason: String, lost: bool },
     Prompt { sid: SessionId, prompt_id: u64, prompt: termeow_proto::Prompt },
     HostKeySaved { sid: SessionId, host: String, port: u16, fingerprint: String },
 }
@@ -41,7 +41,7 @@ pub fn start(app: AppHandle, state: Arc<AppState>) {
             for sid in state.drain_sessions() {
                 let _ = app.emit(
                     "session-event",
-                    UiEvent::Exit { sid, status: None, reason: "core berhenti tak terduga".into() },
+                    UiEvent::Exit { sid, status: None, reason: "core berhenti tak terduga".into(), lost: true },
                 );
             }
             tracing::warn!("termeow-core berhenti; menjalankan ulang");
@@ -152,9 +152,9 @@ fn handle_event(app: &AppHandle, state: &Arc<AppState>, ev: Event) {
             state.remove_session(session_id);
             Some(UiEvent::Error { sid: session_id, kind, message })
         }
-        Event::SessionExit { session_id, status, reason } => {
+        Event::SessionExit { session_id, status, reason, lost } => {
             state.remove_session(session_id);
-            Some(UiEvent::Exit { sid: session_id, status, reason })
+            Some(UiEvent::Exit { sid: session_id, status, reason, lost })
         }
         Event::Prompt { session_id, prompt_id, prompt } => Some(UiEvent::Prompt { sid: session_id, prompt_id, prompt }),
         Event::HostKeyAccepted { session_id, host, port, key_type, fingerprint_sha256, public_key } => {

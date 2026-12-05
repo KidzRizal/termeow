@@ -4,9 +4,12 @@
 //! - Rahasia TIDAK pernah dikirim ke WebView (lihat `dto.rs`).
 //! - Sesi dijalankan oleh `termeow-core`: sidecar (desktop) atau in-process (fallback).
 
+mod clip;
 mod commands;
 mod dto;
 mod error;
+mod kit;
+mod oslock;
 mod supervisor;
 
 use std::sync::Arc;
@@ -20,6 +23,7 @@ pub fn run() {
         .try_init();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = commands::data_dir(app.handle())?;
             let state = Arc::new(commands::AppState::new(data_dir));
@@ -35,6 +39,11 @@ pub fn run() {
             commands::vault_confirm_recovery,
             commands::vault_unlock,
             commands::vault_unlock_recovery,
+            commands::vault_unlock_os,
+            commands::vault_set_mode,
+            commands::recovery_qr,
+            commands::save_emergency_kit,
+            commands::secret_copy,
             commands::vault_lock,
             commands::vault_touch,
             commands::vault_change_password,

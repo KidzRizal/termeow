@@ -1,5 +1,6 @@
 //! File `vault.keyslots` (CBOR, versi 1), gaya LUKS. Lihat 09 bagian 4.
 
+use crate::secret_store::{SecretStore, StoreError};
 use crate::{Result, VaultError};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -46,6 +47,9 @@ pub struct Slot {
     #[serde(with = "serde_bytes_vec")]
     pub wrapped_lmk: Vec<u8>,
     pub created_at: i64,
+    /// Slot `os`: nama entri di OS secret store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +142,7 @@ impl KeySlots {
             kdf: Some(Kdf { alg: "argon2id".into(), m_kib: params.m_kib, t: params.t, p: params.p, salt }),
             wrapped_lmk: wrapped,
             created_at: now(),
+            os_ref: None,
         });
         Ok(())
     }
@@ -146,7 +151,58 @@ impl KeySlots {
         let id = uuid::Uuid::now_v7().to_string();
         let wrapped = wrap_key(&rk.slot_kek(), lmk, &slot_aad(&self.vault_db_id, &id, SlotType::Recovery));
         self.slots.retain(|s| s.slot_type != SlotType::Recovery);
-        self.slots.push(Slot { id, slot_type: SlotType::Recovery, kdf: None, wrapped_lmk: wrapped, created_at: now() });
+        self.slots.push(Slot {
+            id,
+            slot_type: SlotType::Recovery,
+            kdf: None,
+            wrapped_lmk: wrapped,
+            created_at: now(),
+            os_ref: None,
+        });
+    }
+
+    /// Tambah slot `os`: kunci pembungkus acak disimpan di OS secret store.
+    /// Entri lama (jika ada) dihapus dari store.
+    pub fn add_os_slot(&mut self, lmk: &Key256, store: &dyn SecretStore) -> Result<()> {
+        let id = uuid::Uuid::now_v7().to_string();
+        let os_ref = format!("vault-{}-{}", self.vault_db_id, &id[id.len() - 12..]);
+        let kek = Key256::random();
+        store.set(&os_ref, kek.as_bytes()).map_err(|e| VaultError::SecretStore(e.to_string()))?;
+        let wrapped = wrap_key(&kek, lmk, &slot_aad(&self.vault_db_id, &id, SlotType::Os));
+        self.remove_os_slot(store);
+        self.slots.push(Slot {
+            id,
+            slot_type: SlotType::Os,
+            kdf: None,
+            wrapped_lmk: wrapped,
+            created_at: now(),
+            os_ref: Some(os_ref),
+        });
+        Ok(())
+    }
+
+    /// Hapus slot `os` dari file DAN entrinya dari secret store (09 §4: mode Protected).
+    pub fn remove_os_slot(&mut self, store: &dyn SecretStore) {
+        for s in self.slots.iter().filter(|s| s.slot_type == SlotType::Os) {
+            if let Some(r) = &s.os_ref {
+                let _ = store.delete(r);
+            }
+        }
+        self.slots.retain(|s| s.slot_type != SlotType::Os);
+    }
+
+    pub fn unlock_os(&self, store: &dyn SecretStore) -> Result<Key256> {
+        let slot = self.slots.iter().find(|s| s.slot_type == SlotType::Os).ok_or(VaultError::NoOsSlot)?;
+        let r = slot.os_ref.as_deref().ok_or_else(|| VaultError::Corrupt("slot os tanpa os_ref".into()))?;
+        let raw = store.get(r).map_err(|e| match e {
+            StoreError::NotFound => VaultError::SecretStore("entri secret store hilang".into()),
+            StoreError::Unavailable(m) => VaultError::SecretStore(m),
+        })?;
+        let kek = Key256::from_slice(&raw).ok_or_else(|| VaultError::SecretStore("panjang kunci salah".into()))?;
+        let lmk = unwrap_key(&kek, &slot.wrapped_lmk, &slot_aad(&self.vault_db_id, &slot.id, SlotType::Os))
+            .map_err(|_| VaultError::SecretStore("kunci secret store tidak cocok".into()))?;
+        self.check_mac(&lmk)?;
+        Ok(lmk)
     }
 
     pub fn has_slot(&self, t: SlotType) -> bool {
@@ -262,6 +318,40 @@ mod tests {
         let (mut ks2, _, _) = make();
         ks2.slots[0].id = "other".into();
         assert!(ks2.unlock_password("correct horse battery").is_err());
+    }
+
+    #[test]
+    fn os_slot_roundtrip_and_removal() {
+        use crate::secret_store::{MemoryStore, NoStore};
+        let (mut ks, lmk, _) = make();
+        let store = MemoryStore::default();
+        ks.add_os_slot(&lmk, &store).unwrap();
+        ks.mode = SecurityMode::Standard;
+        ks.seal(&lmk);
+        let ks = KeySlots::from_bytes(&ks.to_bytes()).unwrap();
+        assert_eq!(ks.unlock_os(&store).unwrap(), lmk);
+        // store lain / kosong -> gagal, bukan panic
+        assert!(matches!(ks.unlock_os(&MemoryStore::default()), Err(VaultError::SecretStore(_))));
+        assert!(matches!(ks.unlock_os(&NoStore), Err(VaultError::SecretStore(_))));
+        assert!(NoStore.set("x", b"y").is_err());
+        // hapus slot -> entri store ikut hilang
+        let mut ks = ks;
+        let r = ks.slots.iter().find(|s| s.slot_type == SlotType::Os).unwrap().os_ref.clone().unwrap();
+        ks.remove_os_slot(&store);
+        assert!(!ks.has_slot(SlotType::Os));
+        assert!(store.get(&r).is_err());
+        assert!(matches!(ks.unlock_os(&store), Err(VaultError::NoOsSlot)));
+    }
+
+    #[test]
+    fn os_slot_tamper_detected() {
+        use crate::secret_store::MemoryStore;
+        let (mut ks, lmk, _) = make();
+        let store = MemoryStore::default();
+        ks.add_os_slot(&lmk, &store).unwrap();
+        ks.seal(&lmk);
+        ks.mode = SecurityMode::Standard; // tidak di-seal ulang
+        assert!(matches!(ks.unlock_os(&store), Err(VaultError::Corrupt(_))));
     }
 
     #[test]

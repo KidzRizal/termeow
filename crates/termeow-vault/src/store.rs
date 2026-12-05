@@ -1,6 +1,7 @@
 //! Penyimpanan SQLCipher + envelope per entity.
 
 use crate::keyslots::{KeySlots, SecurityMode, SlotType};
+use crate::secret_store::SecretStore;
 use crate::{Entity, KnownHost, Result, Settings, VaultError, MIN_PASSWORD_LEN};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
@@ -77,9 +78,30 @@ fn open_db(path: &Path, lmk: &Key256) -> Result<Connection> {
 }
 
 impl Vault {
-    /// Buat vault baru (mode Protected: master password + recovery key wajib).
-    /// Mengembalikan recovery key yang HARUS ditampilkan ke pengguna sekali.
+    /// Buat vault baru mode Protected (master password + recovery key wajib).
     pub fn create(paths: &VaultPaths, password: &str, params: Argon2Params) -> Result<(Self, RecoveryKey)> {
+        Self::create_with(paths, password, params, SecurityMode::Protected, None)
+    }
+
+    /// Buat vault baru. Mode Standard menambah slot `os` (unlock otomatis lewat
+    /// OS secret store). Master password tetap dibuat di semua mode: dipakai untuk
+    /// re-auth aksi sensitif dan sebagai jalur unlock jika secret store hilang.
+    /// Mengembalikan recovery key yang HARUS ditampilkan ke pengguna sekali.
+    pub fn create_with(
+        paths: &VaultPaths,
+        password: &str,
+        params: Argon2Params,
+        mode: SecurityMode,
+        store: Option<&dyn SecretStore>,
+    ) -> Result<(Self, RecoveryKey)> {
+        if mode == SecurityMode::Strict {
+            return Err(VaultError::Invalid("mode Strict belum didukung".into()));
+        }
+        let store = match (mode, store) {
+            (SecurityMode::Standard, Some(st)) => Some(st),
+            (SecurityMode::Standard, None) => return Err(VaultError::SecretStore("tidak ada secret store".into())),
+            _ => None,
+        };
         if password.chars().count() < MIN_PASSWORD_LEN {
             return Err(VaultError::WeakPassword(MIN_PASSWORD_LEN));
         }
@@ -96,9 +118,12 @@ impl Vault {
         }
         let lmk = Key256::random();
         let rk = RecoveryKey::generate();
-        let mut slots = KeySlots::new(SecurityMode::Protected);
+        let mut slots = KeySlots::new(mode);
         slots.add_password_slot(&lmk, password, params)?;
         slots.add_recovery_slot(&lmk, &rk);
+        if let Some(st) = store {
+            slots.add_os_slot(&lmk, st)?;
+        }
         slots.seal(&lmk);
 
         let conn = open_db(&paths.db(), &lmk)?;
@@ -146,6 +171,18 @@ impl Vault {
         let slots = KeySlots::load(&paths.keyslots())?;
         let lmk = slots.unlock_password(password)?;
         Self::open_with(paths, slots, lmk)
+    }
+
+    /// Unlock otomatis lewat slot `os` (mode Standard).
+    pub fn unlock_os(paths: &VaultPaths, store: &dyn SecretStore) -> Result<Self> {
+        let slots = KeySlots::load(&paths.keyslots())?;
+        let lmk = slots.unlock_os(store)?;
+        Self::open_with(paths, slots, lmk)
+    }
+
+    /// Mode tersimpan tanpa membuka vault (untuk memutuskan alur unlock).
+    pub fn stored_mode(paths: &VaultPaths) -> Result<SecurityMode> {
+        Ok(KeySlots::load(&paths.keyslots())?.mode)
     }
 
     pub fn unlock_recovery(paths: &VaultPaths, words: &str) -> Result<Self> {
@@ -242,6 +279,23 @@ impl Vault {
         s.save(&self.paths.keyslots())?;
         self.slots = s;
         self.opened_by_recovery = false;
+        Ok(())
+    }
+
+    /// Ganti mode keamanan (09 §3): Standard = tambah slot `os`; Protected = hapus
+    /// slot `os` dari file dan dari secret store. Butuh re-auth master password.
+    pub fn set_mode(&mut self, password: &str, mode: SecurityMode, store: &dyn SecretStore) -> Result<()> {
+        self.verify_password(password)?;
+        let mut s = self.slots.clone();
+        match mode {
+            SecurityMode::Standard => s.add_os_slot(&self.lmk, store)?,
+            SecurityMode::Protected => s.remove_os_slot(store),
+            SecurityMode::Strict => return Err(VaultError::Invalid("mode Strict belum didukung".into())),
+        }
+        s.mode = mode;
+        s.seal(&self.lmk);
+        s.save(&self.paths.keyslots())?;
+        self.slots = s;
         Ok(())
     }
 
@@ -501,6 +555,40 @@ mod tests {
         drop(v);
         assert!(Vault::unlock_password(&paths, PW).is_err());
         assert!(Vault::unlock_password(&paths, "brand new password").is_ok());
+    }
+
+    #[test]
+    fn standard_mode_auto_unlock_and_switch() {
+        use crate::secret_store::{MemoryStore, NoStore};
+        let (_t, paths) = tmp("std");
+        let store = MemoryStore::default();
+        assert!(Vault::create_with(&paths, PW, P, SecurityMode::Standard, None).is_err());
+        assert!(Vault::create_with(&paths, PW, P, SecurityMode::Standard, Some(&NoStore)).is_err());
+        // gagal di atas tidak boleh meninggalkan keyslots
+        assert!(!paths.keyslots().exists());
+        let (mut v, _rk) = Vault::create_with(&paths, PW, P, SecurityMode::Standard, Some(&store)).unwrap();
+        v.put(Host { alias: "a".into(), address: "a".into(), ..Default::default() }).unwrap();
+        drop(v);
+        assert_eq!(Vault::stored_mode(&paths).unwrap(), SecurityMode::Standard);
+        let mut v = Vault::unlock_os(&paths, &store).unwrap();
+        assert_eq!(v.list::<Host>().unwrap().len(), 1);
+        // password tetap jalur cadangan
+        assert!(Vault::unlock_password(&paths, PW).is_ok());
+        // ke Protected: butuh password, entri store dihapus, unlock_os gagal
+        assert!(v.set_mode("salah salah salah", SecurityMode::Protected, &store).is_err());
+        v.set_mode(PW, SecurityMode::Protected, &store).unwrap();
+        drop(v);
+        assert_eq!(Vault::stored_mode(&paths).unwrap(), SecurityMode::Protected);
+        assert!(matches!(Vault::unlock_os(&paths, &store), Err(VaultError::NoOsSlot)));
+        // kembali ke Standard
+        let mut v = Vault::unlock_password(&paths, PW).unwrap();
+        v.set_mode(PW, SecurityMode::Standard, &store).unwrap();
+        drop(v);
+        assert!(Vault::unlock_os(&paths, &store).is_ok());
+        // entri store hilang (reinstall OS) -> error jelas, password masih bisa
+        let empty = MemoryStore::default();
+        assert!(matches!(Vault::unlock_os(&paths, &empty), Err(VaultError::SecretStore(_))));
+        assert!(Vault::unlock_password(&paths, PW).is_ok());
     }
 
     #[test]

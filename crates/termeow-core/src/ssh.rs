@@ -239,6 +239,7 @@ pub(crate) async fn run_session(
     let handle = Arc::new(handle);
     let (mut rd, wr) = channel.split();
     let mut exit_code: Option<i32> = None;
+    let mut closed_by_user = false;
     let reason;
     loop {
         tokio::select! {
@@ -250,7 +251,11 @@ pub(crate) async fn run_session(
                     ctx.log(Some(sid), LogLevel::Info, format!("remote signal: {signal_name:?}"));
                 }
                 Some(ChannelMsg::Eof) => {}
-                Some(ChannelMsg::Close) | None => { reason = "koneksi ditutup".to_string(); break; }
+                Some(ChannelMsg::Close) => { reason = "koneksi ditutup".to_string(); break; }
+                None => {
+                    reason = if handle.is_closed() { "koneksi terputus".to_string() } else { "channel ditutup".to_string() };
+                    break;
+                }
                 Some(_) => {}
             },
             inp = input.recv() => match inp {
@@ -268,6 +273,7 @@ pub(crate) async fn run_session(
                 }
                 Some(SessionInput::Close) | None => {
                     let _ = wr.eof().await;
+                    closed_by_user = true;
                     reason = "ditutup".to_string();
                     break;
                 }
@@ -275,7 +281,21 @@ pub(crate) async fn run_session(
         }
     }
     let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
-    ctx.emit(Event::SessionExit { session_id: sid, status: exit_code, reason });
+    // Putus = bukan ditutup user, tidak ada exit-status, dan koneksi SSH ikut mati
+    // (russh mengirim Close sintetis ke channel saat socket hilang). Beri waktu
+    // singkat agar task sesi russh selesai menandai handle tertutup.
+    let mut lost = false;
+    if !closed_by_user && exit_code.is_none() {
+        for _ in 0..20 {
+            if handle.is_closed() {
+                lost = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
+    let reason = if lost { "koneksi terputus".to_string() } else { reason };
+    ctx.emit(Event::SessionExit { session_id: sid, status: exit_code, reason, lost });
 }
 
 async fn wait_close(input: &mut mpsc::UnboundedReceiver<SessionInput>) {

@@ -154,6 +154,30 @@ async fn start_server(key: PrivateKey) -> (u16, String) {
     (port, fp)
 }
 
+/// Proxy TCP di depan server; mengirim `true` ke watch memutus semua koneksi
+/// secara paksa (simulasi jaringan hilang, tanpa SSH disconnect).
+async fn start_server_killable(key: PrivateKey) -> (u16, String, tokio::sync::watch::Sender<bool>) {
+    let (up, fp) = start_server(key).await;
+    let (kill_tx, kill_rx) = tokio::sync::watch::channel(false);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut a, _)) = listener.accept().await else { break };
+            let mut kill = kill_rx.clone();
+            tokio::spawn(async move {
+                let Ok(mut b) = tokio::net::TcpStream::connect(("127.0.0.1", up)).await else { return };
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut a, &mut b) => {}
+                    _ = kill.wait_for(|k| *k) => {}
+                }
+                // drop a & b: koneksi tertutup tanpa pesan SSH
+            });
+        }
+    });
+    (port, fp, kill_tx)
+}
+
 fn host_key() -> PrivateKey {
     PrivateKey::random(&mut rand10::rng(), Algorithm::Ed25519).unwrap()
 }
@@ -260,8 +284,9 @@ async fn ssh_unknown_hostkey_accept_password_shell_exec() {
 
     c.send(Command::PtyWrite { session_id: 1, data: b"exit\r".to_vec() });
     let ev = c.until(|e| matches!(e, Event::SessionExit { session_id: 1, .. }), &mut seen).await;
-    let Event::SessionExit { status, .. } = ev else { unreachable!() };
+    let Event::SessionExit { status, lost, .. } = ev else { unreachable!() };
     assert_eq!(status, Some(0));
+    assert!(!lost, "exit normal bukan koneksi hilang");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -407,4 +432,29 @@ async fn local_terminal_runs_command() {
     c.output_contains(5, "meow-").await;
     c.send(Command::PtyWrite { session_id: 5, data: b"exit\r".to_vec() });
     c.until(|e| matches!(e, Event::SessionExit { session_id: 5, .. }), &mut seen).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ssh_connection_drop_reports_lost() {
+    let (port, fp, kill) = start_server_killable(host_key()).await;
+    let known = vec![KnownHostEntry { key_type: "ssh-ed25519".into(), fingerprint_sha256: fp }];
+    let mut c = Client::new();
+    c.send(Command::SessionOpen { session_id: 1, target: target(port, USER, vec![pw(PASS)], known), size: size() });
+    let mut seen = vec![];
+    c.until(|e| matches!(e, Event::SessionReady { session_id: 1, .. }), &mut seen).await;
+    c.output_contains(1, "meow$ ").await;
+    kill.send(true).unwrap();
+    let ev = c.until(|e| matches!(e, Event::SessionExit { session_id: 1, .. }), &mut seen).await;
+    let Event::SessionExit { lost, status, .. } = ev else { unreachable!() };
+    assert!(lost, "koneksi diputus paksa harus dilaporkan lost");
+    assert_eq!(status, None);
+
+    // close oleh user -> bukan lost
+    let (port, fp) = start_server(host_key()).await;
+    let known = vec![KnownHostEntry { key_type: "ssh-ed25519".into(), fingerprint_sha256: fp }];
+    c.send(Command::SessionOpen { session_id: 2, target: target(port, USER, vec![pw(PASS)], known), size: size() });
+    c.until(|e| matches!(e, Event::SessionReady { session_id: 2, .. }), &mut seen).await;
+    c.send(Command::SessionClose { session_id: 2 });
+    let ev = c.until(|e| matches!(e, Event::SessionExit { session_id: 2, .. }), &mut seen).await;
+    assert!(matches!(ev, Event::SessionExit { lost: false, .. }), "{ev:?}");
 }

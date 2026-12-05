@@ -168,6 +168,8 @@ pub struct VaultStatus {
     pub exists: bool,
     pub unlocked: bool,
     pub mode: Option<v::SecurityMode>,
+    pub store_available: bool,
+    pub store_name: String,
     pub retry_after_secs: Option<u64>,
     /// Onboarding belum selesai: recovery key belum dikonfirmasi.
     pub pending_recovery_confirm: bool,

@@ -11,6 +11,10 @@ export interface Pane {
   origin: { kind: "host"; hostId: string } | { kind: "local"; shell: string | null } | { kind: "quick"; spec: string };
   status: PaneStatus;
   message?: string;
+  /** Koneksi hilang (bukan shell selesai) -> kandidat auto-reconnect. */
+  lost?: boolean;
+  /** Pernah mencapai status ready sejak dibuka/dihubungkan ulang. */
+  wasReady?: boolean;
 }
 export interface Tab { id: string; root: PaneNode; focused: string; broadcast: boolean }
 export interface PendingPrompt { sid: number; promptId: number; prompt: Prompt; paneTitle: string }
@@ -135,9 +139,9 @@ export const useStore = create<State>((set, get) => ({
       if (ev) {
         get().deferred.delete(p.sid);
         const patch: Partial<Pane> =
-          ev.type === "ready" ? { status: "ready" }
+          ev.type === "ready" ? { status: "ready", wasReady: true }
           : ev.type === "error" ? { status: "error", message: ev.message }
-          : ev.type === "exit" ? { status: "exited", message: ev.reason }
+          : ev.type === "exit" ? { status: "exited", message: ev.reason, lost: ev.lost }
           : {};
         set((s) => (s.panes[paneId] ? { panes: { ...s.panes, [paneId]: { ...s.panes[paneId], ...patch } } } : {}));
       }

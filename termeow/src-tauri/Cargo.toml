@@ -32,6 +32,12 @@ tracing-subscriber.workspace = true
 directories.workspace = true
 zeroize.workspace = true
 uuid.workspace = true
+qrcode = { version = "0.14", default-features = false }
+arboard = "3.7"
+tauri-plugin-dialog = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_RemoteDesktop", "Win32_Foundation"] }
 
 [features]
 default = []

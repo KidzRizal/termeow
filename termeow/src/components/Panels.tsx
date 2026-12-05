@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, errCode, errMsg, type AppInfo, type Identity, type IdentityInput, type RecoveryChallenge, type Settings } from "../api";
+import { api, errCode, errMsg, type AppInfo, type Identity, type IdentityInput, type RecoveryChallenge, type SecurityMode, type Settings, type VaultStatus } from "../api";
 import { useStore } from "../store";
 import { LANGS, setLang, t } from "../lib/i18n";
 import { applyUiTheme, THEMES, themeById } from "../lib/themes";
@@ -161,6 +161,7 @@ function IdentityForm({ identity, onClose }: { identity?: Identity; onClose: () 
   const [pw, setPw] = useState("");
   const [revealed, setRevealed] = useState<string | null>(null);
   const [askReveal, setAskReveal] = useState(false);
+  const [askCopy, setAskCopy] = useState(false);
   const [err, setErr] = useState("");
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -188,6 +189,7 @@ function IdentityForm({ identity, onClose }: { identity?: Identity; onClose: () 
           <div className="row">
             {revealed !== null ? <code className="reveal">{revealed} <span className="dim tiny">({t("hidden_in", { n: 30 })})</span></code>
               : <button type="button" className="btn small ghost" onClick={() => setAskReveal(true)}>👁 {t("reveal")}</button>}
+            <button type="button" className="btn small ghost" onClick={() => setAskCopy(true)}>⧉ {t("copy_password")}</button>
           </div>
         )}
         <Field label={t("key")}>
@@ -200,7 +202,31 @@ function IdentityForm({ identity, onClose }: { identity?: Identity; onClose: () 
         <div className="row"><button type="button" className="btn" onClick={onClose}>{t("cancel")}</button><span className="spacer" />
           <button className="btn primary">{t("save")}</button></div>
       </form>
+      {askCopy && identity && (
+        <PasswordGate title={t("copy_password")} desc={t("copy_desc")} onClose={() => setAskCopy(false)}
+          run={async (pw) => { await api.secretCopy("identity", identity.id, pw); notify(t("copied_60")); }} />
+      )}
       {askReveal && identity && <RevealDialog kind="identity" id={identity.id} onClose={() => setAskReveal(false)} onRevealed={setRevealed} />}
+    </Modal>
+  );
+}
+
+export function PasswordGate({ title, desc, onClose, run }: { title: string; desc: string; onClose: () => void; run: (pw: string) => Promise<void> }) {
+  const [pw, setPw] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal title={title} onClose={onClose}>
+      <form onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        try { await run(pw); onClose(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+      }}>
+        <p className="dim small">{desc}</p>
+        <Field label={t("master_password")}><PasswordInput autoFocus value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+        {err && <p className="error">{err}</p>}
+        <div className="row"><span className="spacer" /><button className="btn primary" disabled={!pw || busy}>{busy ? "…" : t("confirm")}</button></div>
+      </form>
     </Modal>
   );
 }
@@ -250,8 +276,9 @@ export function KnownHostsPanel() {
   );
 }
 
-export function SettingsPanel({ info, dataDir }: { info: AppInfo | null; dataDir: string }) {
+export function SettingsPanel({ info, dataDir, status, onStatus }: { info: AppInfo | null; dataDir: string; status: VaultStatus | null; onStatus: () => void }) {
   const { settings, notify } = useStore();
+  const [modeTo, setModeTo] = useState<SecurityMode | null>(null);
   const [s, setS] = useState<Settings | null>(settings);
   const [chpw, setChpw] = useState(false);
   const [regen, setRegen] = useState(false);
@@ -295,6 +322,18 @@ export function SettingsPanel({ info, dataDir }: { info: AppInfo | null; dataDir
           <input value={s.default_local_shell ?? ""} placeholder={info?.default_shell} onChange={(e) => setS({ ...s, default_local_shell: e.target.value || null })} onBlur={() => update({})} />
         </Field>
         <h3 className="section-title">{t("security")}</h3>
+        <Field label={t("mode_current")} hint={status?.store_available ? undefined : t("mode_unavailable")}>
+          <select
+            value={status?.mode ?? "protected"}
+            data-testid="mode-select"
+            onChange={(e) => setModeTo(e.target.value as SecurityMode)}
+          >
+            <option value="standard" disabled={!status?.store_available}>{t("mode_standard")} — {status?.store_name}</option>
+            <option value="protected">{t("mode_protected")}</option>
+          </select>
+        </Field>
+        <p className="dim tiny">{status?.mode === "standard" ? t("mode_standard_desc", { store: status?.store_name ?? "" }) : t("mode_protected_desc")}</p>
+        <label className="check"><input type="checkbox" checked={s.lock_on_os_lock} onChange={(e) => update({ lock_on_os_lock: e.target.checked })} /> {t("lock_on_os")}</label>
         <Field label={t("auto_lock")}><input type="number" min={0} max={1440} value={s.auto_lock_minutes} onChange={(e) => update({ auto_lock_minutes: Math.max(0, Number(e.target.value) || 0) })} /></Field>
         <div className="row">
           <button className="btn small" onClick={() => setChpw(true)}>{t("change_password")}</button>
@@ -306,6 +345,14 @@ export function SettingsPanel({ info, dataDir }: { info: AppInfo | null; dataDir
         <p className="tiny dim mono">{t("data_location")}: {dataDir}</p>
       </div>
       {chpw && <ChangePassword onClose={() => setChpw(false)} />}
+      {modeTo && (
+        <PasswordGate
+          title={`${t("mode_change")}: ${t(modeTo === "standard" ? "mode_standard" : "mode_protected")}`}
+          desc={modeTo === "standard" ? t("mode_standard_desc", { store: status?.store_name ?? "" }) : t("mode_protected_desc")}
+          onClose={() => setModeTo(null)}
+          run={async (pw) => { await api.vaultSetMode(pw, modeTo); onStatus(); notify(t("saved")); }}
+        />
+      )}
       {regen && <RegenRecovery onClose={() => setRegen(false)} onChallenge={(c) => { setRegen(false); setChallenge(c); }} />}
     </div>
   );

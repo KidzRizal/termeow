@@ -21,6 +21,8 @@ export function App() {
   const [challenge, setChallenge] = useState<RecoveryChallenge | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [lang, setLangState] = useState("id");
+  // true sampai vault dikunci pertama kali di sesi aplikasi ini
+  const [startup, setStartup] = useState(true);
   const st = useStore();
 
   const reloadStatus = useCallback(async () => {
@@ -42,6 +44,7 @@ export function App() {
     setLang(s.language);
     setLangState(s.language);
     applyUiTheme(themeById(s.theme));
+    api.vaultStatus().then(setStatus).catch(() => {});
     setPhase("ready");
   }, []);
 
@@ -62,7 +65,7 @@ export function App() {
         }
         switch (e.type) {
           case "ready":
-            if (pane) s.updatePane(pane.id, { status: "ready" });
+            if (pane) s.updatePane(pane.id, { status: "ready", wasReady: true });
             break;
           case "error":
             s.dropPromptsFor(e.sid);
@@ -70,7 +73,7 @@ export function App() {
             break;
           case "exit":
             s.dropPromptsFor(e.sid);
-            if (pane) s.updatePane(pane.id, { status: "exited", message: e.reason });
+            if (pane) s.updatePane(pane.id, { status: "exited", message: e.reason, lost: e.lost });
             break;
           case "prompt":
             s.pushPrompt({ sid: e.sid, promptId: e.prompt_id, prompt: e.prompt, paneTitle: pane?.title ?? "" });
@@ -81,6 +84,7 @@ export function App() {
         }
       }),
       onVaultLocked(() => {
+        setStartup(false);
         useStore.getState().resetSessions();
         reloadStatus();
       }),
@@ -103,6 +107,7 @@ export function App() {
 
   const lock = useCallback(async () => {
     await api.vaultLock();
+    setStartup(false);
     useStore.getState().resetSessions();
     await reloadStatus();
   }, [reloadStatus]);
@@ -143,15 +148,15 @@ export function App() {
   }, [phase, lock]);
 
   if (phase === "loading") return <div className="center-screen dim">…</div>;
-  if (phase === "create") return <CreateVault lang={lang} onLang={setLangState} onCreated={(c) => { setChallenge(c); setPhase("recovery"); }} />;
+  if (phase === "create") return <CreateVault status={status} lang={lang} onLang={setLangState} onCreated={(c) => { setChallenge(c); setPhase("recovery"); }} />;
   if (phase === "recovery" && challenge) return <RecoveryFlow challenge={challenge} onDone={() => { setChallenge(null); enter(null); }} />;
-  if (phase === "locked" && status) return <UnlockVault status={status} onUnlocked={enter} />;
+  if (phase === "locked" && status) return <UnlockVault status={status} onUnlocked={enter} allowAuto={startup} />;
 
   const panel =
     st.view === "hosts" ? <HostsPanel onConnect={connectHost} onLocal={openLocal} onQuick={quick} />
     : st.view === "keys" ? <KeysPanel />
     : st.view === "known" ? <KnownHostsPanel />
-    : <SettingsPanel info={info} dataDir={status?.data_dir ?? ""} />;
+    : <SettingsPanel info={info} dataDir={status?.data_dir ?? ""} status={status} onStatus={() => { api.vaultStatus().then(setStatus).catch(() => {}); }} />;
 
   return (
     <div className="app">

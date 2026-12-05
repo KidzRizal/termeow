@@ -154,6 +154,13 @@ pub struct Settings {
     /// Onboarding: recovery key sudah dikonfirmasi pengguna (3 kata).
     #[serde(default)]
     pub recovery_confirmed: bool,
+    /// Kunci vault saat layar OS terkunci (US-07 AC3).
+    #[serde(default = "yes")]
+    pub lock_on_os_lock: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 entity!(Settings, "settings");
 
@@ -179,6 +186,7 @@ impl Default for Settings {
             auto_lock_minutes: 5,
             default_local_shell: None,
             recovery_confirmed: false,
+            lock_on_os_lock: true,
         }
     }
 }

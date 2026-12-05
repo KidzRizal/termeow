@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 use termeow_proto::{self as proto, Command, PromptAnswer, PtySize, SessionId, WireSecret};
-use termeow_vault::{self as v, Argon2Params, RecoveryKey, UnlockThrottle, Vault, VaultPaths};
+use termeow_vault::{
+    self as v, Argon2Params, RecoveryKey, SecretStore, SecurityMode, UnlockThrottle, Vault, VaultPaths,
+};
 use tokio::sync::mpsc;
 
 pub struct AppState {
@@ -23,6 +25,8 @@ pub struct AppState {
     core_mode: Mutex<String>,
     sessions: Mutex<HashSet<SessionId>>,
     next_sid: AtomicU64,
+    store: Box<dyn SecretStore>,
+    store_ok: Mutex<Option<bool>>,
 }
 
 impl AppState {
@@ -37,7 +41,24 @@ impl AppState {
             core_mode: Mutex::new(String::new()),
             sessions: Mutex::new(HashSet::new()),
             next_sid: AtomicU64::new(1),
+            store: if std::env::var_os("TERMEOW_NO_SECRET_STORE").is_some() {
+                Box::new(v::secret_store::NoStore)
+            } else {
+                v::platform_store()
+            },
+            store_ok: Mutex::new(None),
         }
+    }
+
+    /// Cek sekali apakah OS secret store bisa dipakai (tulis + baca + hapus entri uji).
+    fn store_available(&self) -> bool {
+        let mut g = self.store_ok.lock().unwrap();
+        *g.get_or_insert_with(|| {
+            let k = format!("probe-{}", uuid::Uuid::now_v7());
+            let ok = self.store.set(&k, b"termeow").is_ok() && self.store.get(&k).ok().as_deref() == Some(b"termeow");
+            let _ = self.store.delete(&k);
+            ok
+        })
     }
 
     pub fn set_core(&self, tx: mpsc::UnboundedSender<Command>, mode: String) {
@@ -101,16 +122,24 @@ pub fn data_dir(app: &AppHandle) -> Result<PathBuf, Box<dyn std::error::Error>> 
 /// Auto-lock idle (US-07 AC3). Sesi SSH yang berjalan tetap hidup (mode Protected).
 pub fn start_autolock(app: AppHandle, state: Arc<AppState>) {
     tauri::async_runtime::spawn(async move {
-        let mut t = tokio::time::interval(Duration::from_secs(10));
+        let mut t = tokio::time::interval(Duration::from_secs(3));
         loop {
             t.tick().await;
-            let minutes = {
+            let (minutes, on_os_lock) = {
                 let g = state.vault.lock().unwrap();
                 match g.as_ref() {
-                    Some(v) => v.settings().auto_lock_minutes,
+                    Some(v) => {
+                        let s = v.settings();
+                        (s.auto_lock_minutes, s.lock_on_os_lock)
+                    }
                     None => continue,
                 }
             };
+            if on_os_lock && crate::oslock::is_session_locked() == Some(true) {
+                state.lock_now();
+                let _ = app.emit("vault-locked", "os");
+                continue;
+            }
             if minutes == 0 {
                 continue;
             }
@@ -142,10 +171,13 @@ pub fn app_info(state: S<'_>) -> AppInfo {
 #[tauri::command]
 pub fn vault_status(state: S<'_>) -> VaultStatus {
     let g = state.vault.lock().unwrap();
+    let exists = state.paths.exists();
     VaultStatus {
-        exists: state.paths.exists(),
+        exists,
         unlocked: g.is_some(),
-        mode: g.as_ref().map(|v| v.mode()),
+        mode: g.as_ref().map(|v| v.mode()).or_else(|| exists.then(|| Vault::stored_mode(&state.paths).ok()).flatten()),
+        store_available: state.store_available(),
+        store_name: state.store.name().to_owned(),
         retry_after_secs: state.throttle.lock().unwrap().remaining().map(|d| d.as_secs() + 1),
         pending_recovery_confirm: state.pending_recovery.lock().unwrap().is_some(),
         data_dir: state.paths.dir.display().to_string(),
@@ -165,11 +197,14 @@ fn password_params() -> Argon2Params {
 
 /// Buat vault baru (mode Protected). Mengembalikan recovery key + tantangan konfirmasi.
 #[tauri::command]
-pub async fn vault_create(state: S<'_>, password: String) -> AppResult<RecoveryChallenge> {
+pub async fn vault_create(state: S<'_>, password: String, mode: SecurityMode) -> AppResult<RecoveryChallenge> {
     let st = state.inner().clone();
     let pw = zeroize::Zeroizing::new(password);
     blocking(move || {
-        let (mut vault, rk) = Vault::create(&st.paths, &pw, password_params())?;
+        // Tanpa secret store, mode Standard otomatis menjadi Protected (09 §3).
+        let mode = if mode == SecurityMode::Standard && !st.store_available() { SecurityMode::Protected } else { mode };
+        let store = (mode == SecurityMode::Standard).then_some(st.store.as_ref());
+        let (mut vault, rk) = Vault::create_with(&st.paths, &pw, password_params(), mode, store)?;
         let mut s = vault.settings();
         s.recovery_confirmed = false;
         vault.save_settings(s)?;
@@ -246,6 +281,91 @@ pub async fn vault_unlock(state: S<'_>, password: String) -> AppResult<Option<Re
         *st.vault.lock().unwrap() = Some(vault);
         st.touch();
         Ok(challenge)
+    })
+    .await
+}
+
+/// Unlock mode Standard lewat OS secret store (tanpa password).
+#[tauri::command]
+pub async fn vault_unlock_os(state: S<'_>) -> AppResult<()> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let vault = Vault::unlock_os(&st.paths, st.store.as_ref())?;
+        if !vault.settings().recovery_confirmed {
+            // onboarding belum selesai: wajib lewat password agar recovery key bisa dibuat ulang
+            return Err(AppError::new("need_password", "Selesaikan konfirmasi recovery key dengan master password."));
+        }
+        *st.vault.lock().unwrap() = Some(vault);
+        st.touch();
+        Ok(())
+    })
+    .await
+}
+
+/// Ganti mode keamanan (Standard <-> Protected). Re-auth master password.
+#[tauri::command]
+pub async fn vault_set_mode(state: S<'_>, password: String, mode: SecurityMode) -> AppResult<()> {
+    let st = state.inner().clone();
+    let pw = zeroize::Zeroizing::new(password);
+    blocking(move || {
+        if mode == SecurityMode::Standard && !st.store_available() {
+            return Err(AppError::new("no_store", "OS secret store tidak tersedia di sistem ini."));
+        }
+        st.with_vault(|v| Ok(v.set_mode(&pw, mode, st.store.as_ref())?))
+    })
+    .await
+}
+
+/// QR recovery key yang sedang menunggu konfirmasi (matriks n x n).
+#[tauri::command]
+pub fn recovery_qr(state: S<'_>) -> AppResult<(usize, Vec<bool>)> {
+    let g = state.pending_recovery.lock().unwrap();
+    let (words, _) = g.as_ref().ok_or_else(|| AppError::invalid("Tidak ada recovery key yang ditampilkan"))?;
+    Ok(crate::kit::qr_matrix(words))
+}
+
+/// Simpan Emergency Kit PDF (dialog simpan native). Hanya selama recovery key ditampilkan.
+#[tauri::command]
+pub async fn save_emergency_kit(app: AppHandle, state: S<'_>, lang: String) -> AppResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let words = state
+        .pending_recovery
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|(w, _)| zeroize::Zeroizing::new(w.clone()))
+        .ok_or_else(|| AppError::invalid("Tidak ada recovery key yang ditampilkan"))?;
+    let dlg = app.dialog().file().add_filter("PDF", &["pdf"]).set_file_name("Termeow-Emergency-Kit.pdf");
+    let path = tauri::async_runtime::spawn_blocking(move || dlg.blocking_save_file())
+        .await
+        .map_err(|e| AppError::new("internal", e.to_string()))?;
+    let Some(path) = path else { return Ok(None) };
+    let path = path.into_path().map_err(|e| AppError::new("io", e.to_string()))?;
+    let created = {
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        crate::kit::ymd(secs)
+    };
+    let pdf = crate::kit::emergency_kit_pdf(&words, &created, &lang);
+    std::fs::write(&path, pdf).map_err(|e| AppError::new("io", e.to_string()))?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// Salin password tersimpan ke clipboard sensitif (re-auth; auto-clear 60 dtk).
+#[tauri::command]
+pub async fn secret_copy(state: S<'_>, kind: String, id: String, password: String) -> AppResult<()> {
+    let st = state.inner().clone();
+    let pw = zeroize::Zeroizing::new(password);
+    blocking(move || {
+        let secret = st.with_vault(|v| {
+            v.verify_password(&pw)?;
+            let s = match kind.as_str() {
+                "host" => v.get::<v::Host>(&id)?.password,
+                "identity" => v.get::<v::Identity>(&id)?.password,
+                _ => return Err(AppError::invalid("jenis rahasia tidak dikenal")),
+            };
+            s.map(|s| s.expose().to_owned()).ok_or_else(|| AppError::new("not_found", "Tidak ada password tersimpan"))
+        })?;
+        crate::clip::copy_sensitive(secret).map_err(|e| AppError::new("clipboard", e))
     })
     .await
 }

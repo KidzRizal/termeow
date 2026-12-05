@@ -11,7 +11,7 @@ Legenda: **Selesai** = jalan + ada tes otomatis · **Parsial** = jalan, sebagian
 | US-01 Koneksi SSH pertama | Selesai | Form host (alias/address/port 22/username/auth); dialog fingerprint SHA256 Accept/Accept once/Cancel; host key berubah = blokir merah + ketik nama host untuk ganti. Tes: `termeow-core/tests/e2e.rs` (unknown/accept, known skip, changed blocked), smoke UI langkah 6-8, 15. Latensi klik→ready di LAN lokal: ~66 ms (AC4 < 1,5 s) |
 | US-02 Organisasi host | Selesai | Grup bertingkat + default diwariskan (username/port/identity/keepalive), tag, fuzzy search. Tes: `resolve.rs` (nearest group wins, siklus aman), `search.rs` + `fuzzy.test.ts` (5.000 host < 50 ms) |
 | US-03 Split & broadcast | Selesai | Split kanan/bawah s.d. 16 pane (4x4), resize drag, broadcast per tab (Ctrl+Shift+B). Tes: `layout.test.ts`, smoke langkah 10 |
-| US-07 Vault terenkripsi | Parsial | SQLCipher 4 (raw key HKDF) + envelope XChaCha20-Poly1305 per entity (AAD id/type/vault/revision, padding 256 B); master password Argon2id (dikalibrasi, min 64 MiB); auto-lock idle; lock manual Ctrl+L; rahasia tidak pernah ke WebView (`has_password`); reveal password butuh re-auth + auto-hide 30 dtk. Tes: `no_plaintext_on_disk`, `tampering_detected`, `entity_type_confusion_rejected`, `host_dto_never_contains_password`. **Belum:** mode Standard (slot OS Credential Manager) & Strict; lock saat layar OS terkunci; clipboard auto-clear 60 dtk untuk reveal |
+| US-07 Vault terenkripsi | Selesai (kecuali Strict) | SQLCipher 4 (raw key HKDF) + envelope XChaCha20-Poly1305 per entity (AAD id/type/vault/revision, padding 256 B); master password Argon2id (dikalibrasi, min 64 MiB); auto-lock idle; lock manual Ctrl+L; rahasia tidak pernah ke WebView (`has_password`); reveal password butuh re-auth + auto-hide 30 dtk. Tes: `no_plaintext_on_disk`, `tampering_detected`, `entity_type_confusion_rejected`, `host_dto_never_contains_password`. Mode Standard: slot `os` dengan kunci pembungkus acak di Windows Credential Manager (Linux: Secret Service), dipilih saat onboarding, bisa diganti di Pengaturan (re-auth); ganti ke Protected menghapus entri store. Buka otomatis hanya saat app dijalankan; setelah lock tetap minta password. Fallback ke Protected bila store tidak ada. Lock saat layar Windows terkunci (WTS, cek tiap 3 dtk, bisa dimatikan). Salin password ke clipboard: re-auth, dikecualikan dari riwayat/cloud clipboard, dihapus 60 dtk. Tes: `standard_mode_auto_unlock_and_switch`, `os_slot_*`, `windows_credential_manager_roundtrip`. **Belum:** mode Strict (FIDO2) |
 
 ## Fitur M1 (02-feature-mapping)
 
@@ -32,7 +32,7 @@ Legenda: **Selesai** = jalan + ada tes otomatis · **Parsial** = jalan, sebagian
 | VLT-01 | Host/grup/tag | Selesai | |
 | VLT-02 | Enkripsi at-rest | Selesai | Lihat US-07 |
 | VLT-07 | Mode keamanan & key slots | Parsial | Slot `password` + `recovery`; header_mac HMAC; tulis atomik + `.prev`. Slot `os`/`biometric`/`fido2` belum |
-| VLT-08 | Recovery key wajib | Selesai | 24 kata BIP39, konfirmasi 3 kata acak tidak bisa dilewati (juga dipaksa ulang saat unlock bila onboarding terputus); pulihkan + set password baru; regenerasi. **Belum:** QR & Emergency Kit PDF |
+| VLT-08 | Recovery key wajib | Selesai | 24 kata BIP39, konfirmasi 3 kata acak tidak bisa dilewati (juga dipaksa ulang saat unlock bila onboarding terputus); pulihkan + set password baru; regenerasi. QR di layar recovery; Emergency Kit PDF (A4, ID/EN, QR vektor) via dialog simpan native — QR tervalidasi dengan decoder zxing |
 | VLT-10 | Reveal/copy aman | Parsial | Reveal identitas dengan re-auth + auto-hide 30 dtk; copy-with-clear belum |
 | PLT-07 | Settings | Selesai | Tersimpan terenkripsi di vault |
 | UPD-11 | Command palette | Selesai | Ctrl+K: host + perintah + koneksi cepat `user@host` |
@@ -59,8 +59,6 @@ Legenda: **Selesai** = jalan + ada tes otomatis · **Parsial** = jalan, sebagian
 
 ## Langkah berikutnya yang direkomendasikan
 
-1. Slot `os` (Windows Credential Manager/DPAPI) → mode Standard sebagai default Windows (keputusan terbuka 09 §15.1).
-2. Emergency Kit PDF + QR recovery key; clipboard sensitif auto-clear.
-3. Auto-reconnect (CON-11) + banner "Terputus, menyambung ulang".
+Gap M1 di atas sudah ditutup (Standard/WCM, QR + PDF, clipboard sensitif, auto-reconnect CON-11: deteksi putus vs selesai di core, backoff 1-2-4-8-15-30 dtk maks 8x, banner + Batal/Sekarang, scrollback tetap). Berikutnya: M2 (SFTP, port forwarding, sinkronisasi).
 4. M2: SFTP (SFT-01/03), port forwarding (PFW-01), snippet (TRM-08), jump host (CON-08).
 5. Paket: signing + updater (PLT-01), Linux AppImage/deb.

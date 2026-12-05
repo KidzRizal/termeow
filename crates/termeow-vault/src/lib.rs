@@ -11,6 +11,7 @@ mod model;
 mod resolve;
 mod search;
 mod secret_serde;
+pub mod secret_store;
 mod store;
 mod throttle;
 
@@ -18,6 +19,7 @@ pub use keyslots::{KeySlots, SecurityMode, SlotType};
 pub use model::*;
 pub use resolve::{resolve_host, ResolvedHost};
 pub use search::fuzzy_score;
+pub use secret_store::{platform_store, SecretStore};
 pub use store::{Vault, VaultPaths};
 pub use termeow_crypto::{Argon2Params, RecoveryKey, SecretString};
 pub use throttle::UnlockThrottle;
@@ -42,6 +44,10 @@ pub enum VaultError {
     Invalid(String),
     #[error("database: {0}")]
     Db(#[from] rusqlite::Error),
+    #[error("secret store: {0}")]
+    SecretStore(String),
+    #[error("vault tidak punya slot OS (mode Protected)")]
+    NoOsSlot,
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
     #[error("kripto: {0}")]

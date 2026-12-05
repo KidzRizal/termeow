@@ -213,6 +213,9 @@ pub enum Event {
         session_id: SessionId,
         status: Option<i32>,
         reason: String,
+        /// true = koneksi hilang (bukan shell selesai / ditutup user) -> kandidat auto-reconnect.
+        #[serde(default)]
+        lost: bool,
     },
     ExecResult {
         session_id: SessionId,

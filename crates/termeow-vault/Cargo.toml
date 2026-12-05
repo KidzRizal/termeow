@@ -18,6 +18,12 @@ zeroize.workspace = true
 rand.workspace = true
 hex.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", features = ["linux-native-sync-persistent", "crypto-rust"] }
+
 
 
 [dev-dependencies]

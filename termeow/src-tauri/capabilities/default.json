@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Hanya jendela utama; hanya event + command aplikasi Termeow. Tanpa fs/shell/http plugin.",
+  "description": "Hanya jendela utama; hanya event + command aplikasi Termeow. Tanpa fs/shell/http plugin; dialog simpan dibuka dari Rust, bukan dari WebView.",
   "windows": ["main"],
   "permissions": [
     "core:default",

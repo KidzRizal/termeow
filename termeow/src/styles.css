@@ -181,3 +181,16 @@ kbd { background: var(--bg-3); border: 1px solid var(--border); border-bottom-wi
 .toast.err { border-left-color: var(--danger); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--bg-3); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+
+.mode-pick { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.mode-opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; cursor: pointer; }
+.mode-opt.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.mode-opt input { margin-top: 3px; }
+.mode-opt > span { display: flex; flex-direction: column; gap: 2px; }
+.recovery-body { display: flex; gap: 14px; align-items: flex-start; }
+.recovery-body .words { flex: 1; }
+.qr-box { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 14px; }
+.qr { border-radius: 6px; }
+.ok-text { color: var(--ok); word-break: break-all; }
+.center-text { text-align: center; }
+.row.tight { margin-top: 4px; }

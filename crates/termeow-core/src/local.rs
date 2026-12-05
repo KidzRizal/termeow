@@ -129,7 +129,12 @@ pub(crate) async fn run_session(
                 }
                 if !exit_sent.swap(true, Ordering::SeqCst) {
                     let status = *exit_status.lock().unwrap();
-                    ctx.emit(Event::SessionExit { session_id: sid, status, reason: "shell selesai".into() });
+                    ctx.emit(Event::SessionExit {
+                        session_id: sid,
+                        status,
+                        reason: "shell selesai".into(),
+                        lost: false,
+                    });
                 }
                 let _ = done_tx.send(());
             })
@@ -155,7 +160,12 @@ pub(crate) async fn run_session(
                 master.lock().unwrap().take();
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 if !exit_sent.swap(true, Ordering::SeqCst) {
-                    ctx.emit(Event::SessionExit { session_id: sid, status: st, reason: "shell selesai".into() });
+                    ctx.emit(Event::SessionExit {
+                        session_id: sid,
+                        status: st,
+                        reason: "shell selesai".into(),
+                        lost: false,
+                    });
                 }
                 let _ = done_tx.send(());
             })
@@ -190,7 +200,7 @@ pub(crate) async fn run_session(
                     writer.lock().unwrap().take();
                     master.lock().unwrap().take();
                     if !exit_sent.swap(true, Ordering::SeqCst) {
-                        ctx.emit(Event::SessionExit { session_id: sid, status: None, reason: "ditutup".into() });
+                        ctx.emit(Event::SessionExit { session_id: sid, status: None, reason: "ditutup".into(), lost: false });
                     }
                     return;
                 }

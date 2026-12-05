@@ -3,6 +3,7 @@ import { api, errMsg, type Group, type Host, type HostInput } from "../api";
 import { useStore } from "../store";
 import { t } from "../lib/i18n";
 import { Field, Modal, PasswordInput } from "./ui";
+import { PasswordGate } from "./Panels";
 
 /** Nilai warisan grup (untuk placeholder). */
 export function inheritedFor(groupId: string | null, groups: Group[]) {
@@ -48,6 +49,7 @@ export function HostForm({ host, groupId, onClose }: { host?: Host; groupId?: st
   const [f, setF] = useState<HostInput>(() => (host ? { ...host, password: null } : blank(groupId ?? null)));
   const [pw, setPw] = useState("");
   const [clearPw, setClearPw] = useState(false);
+  const [askCopy, setAskCopy] = useState(false);
   const [newTag, setNewTag] = useState("");
   const [err, setErr] = useState("");
   const inh = useMemo(() => inheritedFor(f.group_id, data.groups), [f.group_id, data.groups]);
@@ -95,7 +97,11 @@ export function HostForm({ host, groupId, onClose }: { host?: Host; groupId?: st
               <PasswordInput value={pw} onChange={(e) => { setPw(e.target.value); setClearPw(false); }} placeholder={host?.has_password && !clearPw ? "••••••••" : ""} />
             </Field>
             {host?.has_password && (
-              <label className="check span2"><input type="checkbox" checked={clearPw} onChange={(e) => setClearPw(e.target.checked)} /> {t("remove_password")}</label>
+              <div className="row span2 tight">
+                <label className="check"><input type="checkbox" checked={clearPw} onChange={(e) => setClearPw(e.target.checked)} /> {t("remove_password")}</label>
+                <span className="spacer" />
+                <button type="button" className="btn small ghost" onClick={() => setAskCopy(true)}>⧉ {t("copy_password")}</button>
+              </div>
             )}
             <Field label={t("identity")} hint={inh.identity_id ? `${t("inherited")}: ${idLabel(inh.identity_id) ?? "?"}` : undefined}>
               <select value={f.identity_id ?? ""} onChange={(e) => set("identity_id", e.target.value || null)}>
@@ -148,6 +154,10 @@ export function HostForm({ host, groupId, onClose }: { host?: Host; groupId?: st
           <button className="btn primary">{t("save")}</button>
         </div>
       </form>
+      {askCopy && host && (
+        <PasswordGate title={t("copy_password")} desc={t("copy_desc")} onClose={() => setAskCopy(false)}
+          run={async (p) => { await api.secretCopy("host", host.id, p); notify(t("copied_60")); }} />
+      )}
     </Modal>
   );
 }
