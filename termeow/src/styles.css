@@ -239,3 +239,4 @@ textarea.mono { font-family: var(--mono, monospace); font-size: 12px; }
 .pf-item .row-actions { justify-content: flex-end; gap: 4px; }
 .toast { pointer-events: none; }
 .sftp-tools { min-height: 36px; box-sizing: border-box; }
+.link-target { font-size: 15px; margin: 10px 0; } .link-target code { background: var(--bg-3); padding: 4px 8px; border-radius: 6px; }

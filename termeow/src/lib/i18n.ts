@@ -229,6 +229,15 @@ const id = {
   restore_preview: "Isi backup ({date}):",
   restored_n: "{n} item direstore. Backup otomatis kondisi sebelumnya sudah dibuat.",
   disconnected_sftp: "SFTP terputus",
+  link_title: "Buka link SSH?",
+  link_desc: "Sebuah aplikasi atau halaman web meminta Termeow membuka koneksi ini. Lanjutkan hanya jika Anda yang mengekliknya.",
+  link_saved_host: "Host tersimpan",
+  link_password_dropped: "Password di dalam link diabaikan demi keamanan.",
+  link_invalid: "Link tidak valid: {msg}",
+  link_unknown_host: "Host di link tidak ditemukan di vault.",
+  link_username: "Username",
+  ssh_handler: "Buka link ssh:// dengan Termeow",
+  ssh_handler_hint: "Link selalu meminta konfirmasi; tidak pernah tersambung otomatis.",
 };
 type Dict = typeof id;
 const en: Dict = {
@@ -311,6 +320,10 @@ const en: Dict = {
   backup_saved: "Backup saved: {path}", restore_merge: "Merge (newer data wins)", restore_replace: "Replace everything (local data removed)",
   restore_preview: "Backup contents ({date}):", restored_n: "{n} items restored. An automatic backup of the previous state was created.",
   disconnected_sftp: "SFTP disconnected",
+  link_title: "Open SSH link?", link_desc: "An app or web page asked Termeow to open this connection. Continue only if you clicked it.",
+  link_saved_host: "Saved host", link_password_dropped: "The password inside the link was ignored for security.",
+  link_invalid: "Invalid link: {msg}", link_unknown_host: "The host in the link was not found in the vault.", link_username: "Username",
+  ssh_handler: "Open ssh:// links with Termeow", ssh_handler_hint: "Links always ask for confirmation; they never connect automatically.",
 };
 
 export type Key = keyof Dict;

@@ -30,6 +30,11 @@
     },
     "withGlobalTauri": false
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": { "schemes": ["termeow"] }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],

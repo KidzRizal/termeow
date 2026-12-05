@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { BackupSection, InstallKeyDialog } from "./M2Panels";
+import { links } from "../api";
 import { api, errCode, errMsg, type AppInfo, type Identity, type IdentityInput, type RecoveryChallenge, type SecurityMode, type Settings, type VaultStatus } from "../api";
 import { useStore } from "../store";
 import { LANGS, setLang, t } from "../lib/i18n";
@@ -343,6 +344,7 @@ export function SettingsPanel({ info, dataDir, status, onStatus }: { info: AppIn
           <button className="btn small" onClick={() => setChpw(true)}>{t("change_password")}</button>
           <button className="btn small" onClick={() => setRegen(true)}>{t("regenerate_recovery")}</button>
         </div>
+        <SshHandlerToggle />
         <BackupSection />
         <h3 className="section-title">{t("about")}</h3>
         <p className="small">Termeow {info?.version} · {info?.os}</p>
@@ -402,5 +404,22 @@ function RegenRecovery({ onClose, onChallenge }: { onClose: () => void; onChalle
         <div className="row"><span className="spacer" /><button className="btn primary" disabled={!pw}>{t("confirm")}</button></div>
       </form>
     </Modal>
+  );
+}
+
+function SshHandlerToggle() {
+  const notify = useStore((s) => s.notify);
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => { links.sshHandlerStatus().then(setOn).catch(() => setOn(false)); }, []);
+  if (on === null) return null;
+  return (
+    <>
+      <label className="check" title={t("ssh_handler_hint")}>
+        <input type="checkbox" checked={on} data-testid="ssh-handler"
+          onChange={async (e) => { try { setOn(await links.sshHandlerSet(e.target.checked)); } catch (x) { notify(errMsg(x), "err"); } }} />
+        {t("ssh_handler")}
+      </label>
+      <p className="dim tiny">{t("ssh_handler_hint")}</p>
+    </>
   );
 }

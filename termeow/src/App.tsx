@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, onExecResult, onForward, onOutput, onSessionEvent, onTransfer, onVaultLocked, type AppInfo, type Host, type RecoveryChallenge, type VaultStatus } from "./api";
+import { api, links, onDeepLink, onExecResult, onForward, onOutput, onSessionEvent, onTransfer, onVaultLocked, type DeepLink, type AppInfo, type Host, type RecoveryChallenge, type VaultStatus } from "./api";
 import { useStore } from "./store";
 import { setLang, t } from "./lib/i18n";
 import { applyUiTheme, themeById } from "./lib/themes";
@@ -13,6 +13,7 @@ import { KeysPanel, KnownHostsPanel, SettingsPanel } from "./components/Panels";
 import { ForwardsPanel, SnippetsPanel, noteEarlyForward, startForward } from "./components/M2Panels";
 import { m2 } from "./api";
 import { PromptDialog } from "./components/PromptDialog";
+import { DeepLinkDialog } from "./components/DeepLinkDialog";
 import { Icon, Modal } from "./components/ui";
 
 type Phase = "loading" | "create" | "locked" | "recovery" | "ready";
@@ -25,6 +26,8 @@ export function App() {
   const [lang, setLangState] = useState("id");
   // true sampai vault dikunci pertama kali di sesi aplikasi ini
   const [startup, setStartup] = useState(true);
+  const [link, setLink] = useState<DeepLink | null>(null);
+  const [linkTick, setLinkTick] = useState(0);
   const st = useStore();
 
   const reloadStatus = useCallback(async () => {
@@ -106,6 +109,7 @@ export function App() {
         return { forwards: { ...s.forwards, [rid]: { ...f, status: "running", port: e.bound_port ?? f.port, active: e.active ?? f.active } } };
       })),
       onExecResult((e) => window.dispatchEvent(new CustomEvent("termeow-exec", { detail: e }))),
+      onDeepLink(() => setLinkTick((n) => n + 1)),
       onVaultLocked(() => {
         setStartup(false);
         useStore.getState().resetSessions();
@@ -114,6 +118,16 @@ export function App() {
     ];
     return () => { offs.forEach((p) => p.then((u) => u())); };
   }, [reloadStatus]);
+
+  // deeplink: diambil hanya saat vault terbuka (link tetap menunggu di backend saat terkunci)
+  useEffect(() => {
+    if (phase !== "ready") return;
+    links.take().then((r) => {
+      if (!r) return;
+      if ("Ok" in r) setLink(r.Ok);
+      else useStore.getState().notify(t("link_invalid", { msg: r.Err }), "err");
+    }).catch(() => {});
+  }, [phase, linkTick]);
 
   // aktivitas pengguna -> reset timer auto-lock (throttle 30 s)
   useEffect(() => {
@@ -209,6 +223,7 @@ export function App() {
         )}
         <StatusBar />
       </main>
+      {link && <DeepLinkDialog link={link} onClose={() => setLink(null)} onHost={connectHost} onQuick={quick} />}
       {st.prompts[0] && <PromptDialog key={st.prompts[0].promptId} p={st.prompts[0]} />}
       {st.paletteOpen && <Palette onClose={() => useStore.setState({ paletteOpen: false })} onHost={connectHost} onLocal={openLocal} onQuick={quick} onLock={lock} />}
       {st.toast && <div className={`toast ${st.toast.kind}`} role="status">{st.toast.text}</div>}

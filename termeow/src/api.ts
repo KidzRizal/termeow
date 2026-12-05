@@ -214,6 +214,18 @@ export const m2 = {
   backupRestore: (replace: boolean, masterPassword: string) => invoke<number>("backup_restore", { replace, masterPassword }),
 };
 
+export type DeepLink =
+  | { kind: "ssh"; user: string | null; host: string; port: number; password_dropped: boolean }
+  | { kind: "host"; id: string };
+export const links = {
+  take: () => invoke<{ Ok: DeepLink } | { Err: string } | null>("deeplink_take"),
+  sshHandlerStatus: () => invoke<boolean>("ssh_handler_status"),
+  sshHandlerSet: (enabled: boolean) => invoke<boolean>("ssh_handler_set", { enabled }),
+};
+export function onDeepLink(cb: () => void): Promise<UnlistenFn> {
+  return listen("deep-link", () => cb());
+}
+
 export function onSftpResult(cb: (e: { sid: number; req_id: number; reply: SftpReply }) => void): Promise<UnlistenFn> {
   return listen<{ sid: number; req_id: number; reply: SftpReply }>("sftp-result", (e) => cb(e.payload));
 }

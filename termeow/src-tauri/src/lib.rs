@@ -6,6 +6,7 @@
 
 mod clip;
 mod commands;
+mod deeplink;
 mod dto;
 mod error;
 mod kit;
@@ -23,13 +24,32 @@ pub fn run() {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("TERMEOW_LOG").unwrap_or_else(|_| "info".into()))
         .try_init();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Satu instance: link yang dibuka saat app berjalan diteruskan ke jendela yang ada.
+    #[cfg(any(windows, target_os = "linux"))]
+    let builder =
+        builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| match deeplink::from_args(argv) {
+            Some(url) => deeplink::deliver(app, url),
+            None => {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                }
+            }
+        }));
+    builder
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = commands::data_dir(app.handle())?;
             let state = Arc::new(commands::AppState::new(data_dir));
             app.manage(state.clone());
             app.manage(m2::PendingImport(Default::default()));
+            app.manage(deeplink::PendingLink(std::sync::Mutex::new(deeplink::from_args(std::env::args()))));
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let _ = app.deep_link().register("termeow");
+            }
             app.manage(m2::PendingRestore(Default::default()));
             supervisor::start(app.handle().clone(), state.clone());
             commands::start_autolock(app.handle().clone(), state);
@@ -75,6 +95,9 @@ pub fn run() {
             commands::session_close,
             commands::prompt_answer,
             commands::secret_reveal,
+            deeplink::deeplink_take,
+            deeplink::ssh_handler_status,
+            deeplink::ssh_handler_set,
             m2::sftp_open,
             m2::sftp_op,
             m2::transfer_cancel,
