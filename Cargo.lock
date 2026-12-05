@@ -5953,6 +5953,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "termeow-core",
  "termeow-crypto",
+ "termeow-import",
  "termeow-proto",
  "termeow-vault",
  "thiserror 2.0.21",

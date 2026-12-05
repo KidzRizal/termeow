@@ -16,7 +16,7 @@ use termeow_vault::{
 use tokio::sync::mpsc;
 
 pub struct AppState {
-    paths: VaultPaths,
+    pub(crate) paths: VaultPaths,
     vault: Mutex<Option<Vault>>,
     throttle: Mutex<UnlockThrottle>,
     pending_recovery: Mutex<Option<(Vec<String>, [usize; 3])>>,
@@ -66,7 +66,7 @@ impl AppState {
         *self.core_mode.lock().unwrap() = mode;
     }
 
-    fn send(&self, c: Command) -> AppResult<()> {
+    pub(crate) fn send(&self, c: Command) -> AppResult<()> {
         let g = self.core.lock().unwrap();
         let tx = g.as_ref().ok_or_else(|| AppError::new("core", "Core belum siap"))?;
         tx.send(c).map_err(|_| AppError::new("core", "Core tidak berjalan"))
@@ -80,7 +80,7 @@ impl AppState {
         self.sessions.lock().unwrap().drain().collect()
     }
 
-    fn with_vault<T>(&self, f: impl FnOnce(&mut Vault) -> AppResult<T>) -> AppResult<T> {
+    pub(crate) fn with_vault<T>(&self, f: impl FnOnce(&mut Vault) -> AppResult<T>) -> AppResult<T> {
         let mut g = self.vault.lock().unwrap();
         let v = g.as_mut().ok_or_else(AppError::locked)?;
         f(v)
@@ -90,7 +90,7 @@ impl AppState {
         self.with_vault(|v| Ok(v.trust_host_key(host, port, key_type, public_key, fp)?))
     }
 
-    fn touch(&self) {
+    pub(crate) fn touch(&self) {
         *self.last_activity.lock().unwrap() = Instant::now();
     }
 
@@ -101,7 +101,7 @@ impl AppState {
     }
 }
 
-type S<'a> = State<'a, Arc<AppState>>;
+pub(crate) type S<'a> = State<'a, Arc<AppState>>;
 
 /// Lokasi data: env TERMEOW_DATA_DIR, Windows %APPDATA%\Termeow, Linux $XDG_DATA_HOME/termeow.
 pub fn data_dir(app: &AppHandle) -> Result<PathBuf, Box<dyn std::error::Error>> {
@@ -152,7 +152,7 @@ pub fn start_autolock(app: AppHandle, state: Arc<AppState>) {
     });
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| AppError::new("internal", e.to_string()))?
 }
 
@@ -477,7 +477,7 @@ pub fn list_all(state: S<'_>) -> AppResult<AllData> {
     })
 }
 
-fn opt(s: Option<String>) -> Option<String> {
+pub(crate) fn opt(s: Option<String>) -> Option<String> {
     s.map(|x| x.trim().to_owned()).filter(|x| !x.is_empty())
 }
 
@@ -518,6 +518,19 @@ pub fn save_host(state: S<'_>, host: HostInput) -> AppResult<String> {
         h.notes = opt(host.notes);
         h.pinned = host.pinned;
         h.local_shell = opt(host.local_shell);
+        if host.jump_host_ids.len() > v::MAX_JUMP_HOPS {
+            return Err(AppError::invalid("Jump host maksimal 5"));
+        }
+        if !h.id.is_empty() && host.jump_host_ids.contains(&h.id) {
+            return Err(AppError::invalid("Host tidak bisa menjadi jump host dirinya sendiri"));
+        }
+        h.jump_host_ids = host.jump_host_ids;
+        h.env = host
+            .env
+            .into_iter()
+            .map(|(k, val)| (k.trim().to_owned(), val))
+            .filter(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+            .collect();
         Ok(v.put(h)?)
     })
 }
@@ -727,17 +740,17 @@ pub struct OpenedSession {
     pub title: String,
 }
 
-fn new_sid(state: &AppState) -> SessionId {
+pub(crate) fn new_sid(state: &AppState) -> SessionId {
     let sid = state.next_sid.fetch_add(1, Ordering::Relaxed);
     state.sessions.lock().unwrap().insert(sid);
     sid
 }
 
-fn size(cols: u16, rows: u16) -> PtySize {
+pub(crate) fn size(cols: u16, rows: u16) -> PtySize {
     PtySize { cols: cols.clamp(10, 1000), rows: rows.clamp(2, 500) }
 }
 
-fn ssh_target(v: &Vault, r: &v::ResolvedHost) -> AppResult<proto::SshTarget> {
+fn one_target(v: &Vault, r: &v::ResolvedHost) -> AppResult<proto::SshTarget> {
     let mut auth = vec![];
     if let Some((_, pem, pass)) = &r.key {
         auth.push(proto::Auth::Key {
@@ -763,9 +776,27 @@ fn ssh_target(v: &Vault, r: &v::ResolvedHost) -> AppResult<proto::SshTarget> {
         known_keys,
         keepalive_secs: r.keepalive_secs.or(Some(30)),
         connect_timeout_secs: 15,
-        env: vec![],
+        env: r.env.clone(),
         jump: vec![],
     })
+}
+
+/// Host tersimpan -> target SSH lengkap (jump host + env). Juga mengembalikan alias.
+pub(crate) fn host_target(v: &Vault, host_id: &str) -> AppResult<(proto::SshTarget, String, v::Protocol)> {
+    let host = v.get::<v::Host>(host_id)?;
+    let hosts: HashMap<String, v::Host> = v.list::<v::Host>()?.into_iter().map(|h| (h.id.clone(), h)).collect();
+    let groups = v.list::<v::Group>()?.into_iter().map(|g| (g.id.clone(), g)).collect();
+    let ids = v.list::<v::Identity>()?.into_iter().map(|i| (i.id.clone(), i)).collect();
+    let keys = v.list::<v::SshKey>()?.into_iter().map(|k| (k.id.clone(), k)).collect();
+    let (r, hops) = v::resolve_chain(&host, &hosts, &groups, &ids, &keys)?;
+    if r.protocol == v::Protocol::Ssh && r.username.is_empty() {
+        return Err(AppError::invalid("Username belum diisi (host, identity, atau grup)"));
+    }
+    let mut t = one_target(v, &r)?;
+    for h in &hops {
+        t.jump.push(one_target(v, h)?);
+    }
+    Ok((t, r.alias.clone(), r.protocol))
 }
 
 #[tauri::command]
@@ -773,24 +804,12 @@ pub fn session_open_host(state: S<'_>, host_id: String, cols: u16, rows: u16) ->
     state.touch();
     let (target, title) = state.with_vault(|v| {
         let host = v.get::<v::Host>(&host_id)?;
-        let groups = v.list::<v::Group>()?.into_iter().map(|g| (g.id.clone(), g)).collect();
-        let ids = v.list::<v::Identity>()?.into_iter().map(|i| (i.id.clone(), i)).collect();
-        let keys = v.list::<v::SshKey>()?.into_iter().map(|k| (k.id.clone(), k)).collect();
-        let r = v::resolve_host(&host, &groups, &ids, &keys)?;
-        let target = match r.protocol {
-            v::Protocol::Ssh => {
-                if r.username.is_empty() {
-                    return Err(AppError::invalid("Username belum diisi (host, identity, atau grup)"));
-                }
-                proto::Target::Ssh(ssh_target(v, &r)?)
-            }
-            v::Protocol::Local => proto::Target::Local(proto::LocalTarget {
-                shell: r.local_shell.clone().or_else(|| v.settings().default_local_shell),
-                args: vec![],
-                cwd: None,
-            }),
-        };
-        Ok((target, r.alias.clone()))
+        if host.protocol == v::Protocol::Local {
+            let shell = opt(host.local_shell.clone()).or_else(|| v.settings().default_local_shell);
+            return Ok((proto::Target::Local(proto::LocalTarget { shell, args: vec![], cwd: None }), host.alias));
+        }
+        let (t, alias, _) = host_target(v, &host_id)?;
+        Ok((proto::Target::Ssh(t), alias))
     })?;
     let sid = new_sid(&state);
     state.send(Command::SessionOpen { session_id: sid, target, size: size(cols, rows) })?;

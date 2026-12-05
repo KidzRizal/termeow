@@ -22,6 +22,8 @@ pub struct HostDto {
     pub notes: Option<String>,
     pub pinned: bool,
     pub local_shell: Option<String>,
+    pub jump_host_ids: Vec<String>,
+    pub env: Vec<(String, String)>,
 }
 
 impl From<&v::Host> for HostDto {
@@ -43,6 +45,8 @@ impl From<&v::Host> for HostDto {
             notes: h.notes.clone(),
             pinned: h.pinned,
             local_shell: h.local_shell.clone(),
+            jump_host_ids: h.jump_host_ids.clone(),
+            env: h.env.clone(),
         }
     }
 }
@@ -70,6 +74,10 @@ pub struct HostInput {
     #[serde(default)]
     pub pinned: bool,
     pub local_shell: Option<String>,
+    #[serde(default)]
+    pub jump_host_ids: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

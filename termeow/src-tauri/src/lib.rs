@@ -9,6 +9,7 @@ mod commands;
 mod dto;
 mod error;
 mod kit;
+mod m2;
 mod oslock;
 mod supervisor;
 
@@ -28,6 +29,8 @@ pub fn run() {
             let data_dir = commands::data_dir(app.handle())?;
             let state = Arc::new(commands::AppState::new(data_dir));
             app.manage(state.clone());
+            app.manage(m2::PendingImport(Default::default()));
+            app.manage(m2::PendingRestore(Default::default()));
             supervisor::start(app.handle().clone(), state.clone());
             commands::start_autolock(app.handle().clone(), state);
             Ok(())
@@ -72,6 +75,26 @@ pub fn run() {
             commands::session_close,
             commands::prompt_answer,
             commands::secret_reveal,
+            m2::sftp_open,
+            m2::sftp_op,
+            m2::transfer_cancel,
+            m2::local_list,
+            m2::local_parent,
+            m2::pf_list,
+            m2::pf_save,
+            m2::pf_delete,
+            m2::pf_start,
+            m2::snippet_list,
+            m2::snippet_save,
+            m2::snippet_delete,
+            m2::snippet_render,
+            m2::snippet_run,
+            m2::key_install,
+            m2::import_pick,
+            m2::import_commit,
+            m2::backup_export,
+            m2::backup_open,
+            m2::backup_restore,
         ])
         .run(tauri::generate_context!())
         .expect("gagal menjalankan Termeow");

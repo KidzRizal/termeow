@@ -22,6 +22,7 @@ termeow-proto.workspace = true
 termeow-core.workspace = true
 termeow-vault.workspace = true
 termeow-crypto.workspace = true
+termeow-import.workspace = true
 tauri = { version = "2", features = [] }
 serde.workspace = true
 serde_json.workspace = true

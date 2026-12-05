@@ -166,7 +166,18 @@ fn handle_event(app: &AppHandle, state: &Arc<AppState>, ev: Event) {
                 }
             }
         }
-        Event::ExecResult { .. } => None,
+        Event::ExecResult { session_id, exit_code, stdout, stderr, .. } => {
+            let _ = app.emit(
+                "exec-result",
+                serde_json::json!({
+                    "sid": session_id,
+                    "exit_code": exit_code,
+                    "stdout": String::from_utf8_lossy(&stdout),
+                    "stderr": String::from_utf8_lossy(&stderr),
+                }),
+            );
+            None
+        }
         Event::SessionsCount { active } => {
             let _ = app.emit("sessions-count", active);
             None
@@ -176,12 +187,32 @@ fn handle_event(app: &AppHandle, state: &Arc<AppState>, ev: Event) {
             None
         }
         Event::PtyOutput { .. } => None,
-        // Diteruskan ke UI pada integrasi SFTP/port forwarding.
-        Event::SftpResult { .. }
-        | Event::TransferProgress { .. }
-        | Event::TransferDone { .. }
-        | Event::ForwardListening { .. }
-        | Event::ForwardConnections { .. } => None,
+        Event::SftpResult { session_id, req_id, reply } => {
+            let _ = app.emit("sftp-result", serde_json::json!({ "sid": session_id, "req_id": req_id, "reply": reply }));
+            None
+        }
+        Event::TransferProgress { transfer_id, done, total, current } => {
+            let _ = app.emit(
+                "transfer-progress",
+                serde_json::json!({ "id": transfer_id, "done": done, "total": total, "current": current }),
+            );
+            None
+        }
+        Event::TransferDone { transfer_id, error, cancelled } => {
+            let _ = app.emit(
+                "transfer-done",
+                serde_json::json!({ "id": transfer_id, "error": error, "cancelled": cancelled }),
+            );
+            None
+        }
+        Event::ForwardListening { session_id, bound_port } => {
+            let _ = app.emit("forward-event", serde_json::json!({ "sid": session_id, "bound_port": bound_port }));
+            None
+        }
+        Event::ForwardConnections { session_id, active } => {
+            let _ = app.emit("forward-event", serde_json::json!({ "sid": session_id, "active": active }));
+            None
+        }
     };
     if let Some(u) = ui {
         let _ = app.emit("session-event", u);
