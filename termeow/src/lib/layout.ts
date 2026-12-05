@@ -49,3 +49,34 @@ export function neighbor(root: PaneNode, id: string, delta: 1 | -1): string {
   if (i < 0) return l[0];
   return l[(i + delta + l.length) % l.length];
 }
+
+/** Persegi dalam pecahan [0..1] dari area tab. */
+export interface Rect { x: number; y: number; w: number; h: number }
+export interface PaneRect extends Rect { id: string }
+/** Garis pemisah: posisi di `at` (pecahan), `parent` = area split untuk menghitung rasio saat drag. */
+export interface SplitterRect { id: string; dir: Dir; at: number; parent: Rect }
+
+/**
+ * Hitung posisi setiap pane dan pemisah dari pohon. Pane dirender sebagai daftar datar
+ * (key = id pane) sehingga split/close tidak me-remount terminal yang sudah ada.
+ */
+export function rects(root: PaneNode): { panes: PaneRect[]; splitters: SplitterRect[] } {
+  const panes: PaneRect[] = [];
+  const splitters: SplitterRect[] = [];
+  const go = (n: PaneNode, r: Rect) => {
+    if (n.kind === "leaf") { panes.push({ id: n.id, ...r }); return; }
+    if (n.dir === "row") {
+      const wa = r.w * n.ratio;
+      go(n.a, { x: r.x, y: r.y, w: wa, h: r.h });
+      go(n.b, { x: r.x + wa, y: r.y, w: r.w - wa, h: r.h });
+      splitters.push({ id: n.id, dir: "row", at: r.x + wa, parent: r });
+    } else {
+      const ha = r.h * n.ratio;
+      go(n.a, { x: r.x, y: r.y, w: r.w, h: ha });
+      go(n.b, { x: r.x, y: r.y + ha, w: r.w, h: r.h - ha });
+      splitters.push({ id: n.id, dir: "col", at: r.y + ha, parent: r });
+    }
+  };
+  go(root, { x: 0, y: 0, w: 1, h: 1 });
+  return { panes, splitters };
+}

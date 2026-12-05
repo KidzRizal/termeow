@@ -1,39 +1,68 @@
 // Tab + split view (TRM-01, TRM-02, TRM-03).
 import { useRef } from "react";
 import { useStore, type Tab } from "../store";
-import { leaves, setRatio, type PaneNode } from "../lib/layout";
+import { leaves, rects, setRatio, type SplitterRect } from "../lib/layout";
 import { TerminalPane } from "./TerminalPane";
 import { SftpTab } from "../components/Sftp";
 import { Icon } from "../components/ui";
 import { t } from "../lib/i18n";
 
-function Node({ node, tab, active }: { node: PaneNode; tab: Tab; active: boolean }) {
+/**
+ * Isi satu tab: pane dirender sebagai daftar DATAR berposisi absolut (key = id pane).
+ * Sebelumnya pohon split dirender bersarang, sehingga split/close mengubah struktur DOM dan
+ * React me-remount terminal yang sudah ada: shell lama mati, shell baru dibuka dengan
+ * ukuran default 80x24 dan isi lama hilang.
+ */
+function TabPanes({ tab, active }: { tab: Tab; active: boolean }) {
   const panes = useStore((s) => s.panes);
   const setRoot = useStore((s) => s.setRoot);
   const box = useRef<HTMLDivElement>(null);
-  if (node.kind === "leaf") {
-    const p = panes[node.id];
-    if (!p) return null;
-    if (p.origin.kind === "sftp") return <SftpTab pane={p} active={active} />;
-    return <TerminalPane pane={p} tabId={tab.id} active={active} focused={tab.focused === node.id} />;
-  }
-  const startDrag = (e: React.MouseEvent) => {
+  const { panes: pr, splitters } = rects(tab.root);
+  const pct = (v: number) => `${v * 100}%`;
+  const startDrag = (sp: SplitterRect) => (e: React.MouseEvent) => {
     e.preventDefault();
-    const r = box.current!.getBoundingClientRect();
+    const outer = box.current!.getBoundingClientRect();
+    const px = { left: outer.left + sp.parent.x * outer.width, top: outer.top + sp.parent.y * outer.height, width: sp.parent.w * outer.width, height: sp.parent.h * outer.height };
+    document.body.classList.add(sp.dir === "row" ? "dragging-col" : "dragging-row");
     const move = (ev: MouseEvent) => {
-      const ratio = node.dir === "row" ? (ev.clientX - r.left) / r.width : (ev.clientY - r.top) / r.height;
+      const ratio = sp.dir === "row" ? (ev.clientX - px.left) / px.width : (ev.clientY - px.top) / px.height;
       const cur = useStore.getState().tabs.find((x) => x.id === tab.id);
-      if (cur) setRoot(tab.id, setRatio(cur.root, node.id, ratio));
+      if (cur) setRoot(tab.id, setRatio(cur.root, sp.id, ratio));
     };
-    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+    const up = () => {
+      document.body.classList.remove("dragging-col", "dragging-row");
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   };
+  const multi = pr.length > 1;
   return (
-    <div ref={box} className={`split ${node.dir}`}>
-      <div className="split-child" style={{ flexBasis: `${node.ratio * 100}%` }}><Node node={node.a} tab={tab} active={active} /></div>
-      <div className={`splitter ${node.dir}`} onMouseDown={startDrag} role="separator" aria-orientation={node.dir === "row" ? "vertical" : "horizontal"} />
-      <div className="split-child" style={{ flexBasis: `${(1 - node.ratio) * 100}%` }}><Node node={node.b} tab={tab} active={active} /></div>
+    <div ref={box} className={`tab-panes ${multi ? "multi" : ""}`}>
+      {pr.map((r) => {
+        const p = panes[r.id];
+        if (!p) return null;
+        return (
+          <div key={r.id} className="pane-slot" style={{ left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) }}>
+            {p.origin.kind === "sftp"
+              ? <SftpTab pane={p} active={active} />
+              : <TerminalPane pane={p} tabId={tab.id} active={active} focused={tab.focused === r.id} />}
+          </div>
+        );
+      })}
+      {splitters.map((sp) => (
+        <div
+          key={sp.id}
+          className={`splitter ${sp.dir}`}
+          onMouseDown={startDrag(sp)}
+          role="separator"
+          aria-orientation={sp.dir === "row" ? "vertical" : "horizontal"}
+          style={sp.dir === "row"
+            ? { left: pct(sp.at), top: pct(sp.parent.y), height: pct(sp.parent.h) }
+            : { top: pct(sp.at), left: pct(sp.parent.x), width: pct(sp.parent.w) }}
+        />
+      ))}
     </div>
   );
 }
@@ -89,7 +118,7 @@ export function Workspace({ onNewTab }: { onNewTab: () => void }) {
       <div className="tab-bodies">
         {tabs.map((tab) => (
           <div key={tab.id} className="tab-body" style={{ display: tab.id === activeTab ? "flex" : "none" }}>
-            <Node node={tab.root} tab={tab} active={tab.id === activeTab} />
+            <TabPanes tab={tab} active={tab.id === activeTab} />
           </div>
         ))}
       </div>

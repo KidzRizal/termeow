@@ -135,14 +135,22 @@ kbd { background: var(--bg-3); border: 1px solid var(--border); border-bottom-wi
 @keyframes pulse { 50% { opacity: .3; } }
 .tab-bodies { flex: 1; display: flex; min-height: 0; }
 .tab-body { flex: 1; min-width: 0; min-height: 0; }
-.split { display: flex; flex: 1; min-width: 0; min-height: 0; }
-.split.col { flex-direction: column; }
-.split-child { display: flex; min-width: 0; min-height: 0; flex-grow: 0; flex-shrink: 1; }
-.splitter { flex: none; background: var(--border); }
-.splitter.row { width: 4px; cursor: col-resize; } .splitter.col { height: 4px; cursor: row-resize; }
-.splitter:hover { background: var(--focus); }
+.tab-panes { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.pane-slot { position: absolute; display: flex; min-width: 0; min-height: 0; overflow: hidden; box-sizing: border-box; }
+.tab-panes.multi .pane-slot { padding: 1px; }
+/* pemisah 6px di atas batas pane (tidak memakan ruang terminal), garis 1px di tengah */
+.splitter { position: absolute; z-index: 4; background: transparent; }
+.splitter::after { content: ""; position: absolute; background: var(--border); }
+.splitter.row { width: 6px; margin-left: -3px; cursor: col-resize; }
+.splitter.row::after { left: 2.5px; top: 0; bottom: 0; width: 1px; }
+.splitter.col { height: 6px; margin-top: -3px; cursor: row-resize; }
+.splitter.col::after { top: 2.5px; left: 0; right: 0; height: 1px; }
+.splitter:hover::after { background: var(--focus); }
+.splitter.row:hover::after { left: 1.5px; width: 3px; } .splitter.col:hover::after { top: 1.5px; height: 3px; }
+body.dragging-col, body.dragging-col * { cursor: col-resize !important; user-select: none; }
+body.dragging-row, body.dragging-row * { cursor: row-resize !important; user-select: none; }
 .term-pane { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; background: var(--term-bg, #120f19); border: 1px solid transparent; }
-.split .term-pane.focused { border-color: color-mix(in srgb, var(--focus) 60%, transparent); }
+.tab-panes.multi .term-pane.focused { border-color: color-mix(in srgb, var(--focus) 60%, transparent); }
 .xterm-host { flex: 1; min-width: 0; min-height: 0; padding: 6px 0 0 8px; }
 .xterm-host .xterm { height: 100%; }
 .xterm .xterm-viewport { scrollbar-width: thin; }

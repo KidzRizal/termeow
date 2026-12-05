@@ -131,13 +131,37 @@ await openView("Known hosts");
 await c.waitFor(`document.body.innerText.includes('127.0.0.1:2222') && document.body.innerText.includes(${JSON.stringify(fp)})`, 5000, "known host");
 ok("known host 127.0.0.1:2222 tersimpan dengan fingerprint yang sama");
 
-// 6. split pane + terminal lokal di pane baru
+// 6. split pane: sesi yang sudah ada TIDAK boleh dibuka ulang, setiap pane mengisi kotaknya
 await openView("Host");
-await c.key("d", "KeyD", 2 | 8); // Ctrl+Shift+D
+const firstText = await c.evaluate(`document.querySelector('[data-testid=term-pane] .xterm-rows').innerText`);
+const sidsBefore = await c.evaluate(`window.__TAURI_INTERNALS__ ? document.querySelectorAll('[data-testid=term-pane]').length : 0`);
+await c.key("d", "KeyD", 2 | 8); // Ctrl+Shift+D (kanan)
 await c.waitFor(`document.querySelectorAll('[data-testid=term-pane]').length === 2`, 5000, "split");
 await c.waitFor(`document.querySelectorAll('.tab.active').length === 1 && document.querySelector('.tab.active .tab-title').textContent.includes('(2)')`, 15000, "tab (2)");
-await sleep(1500);
-ok("split kanan: 2 pane dalam 1 tab");
+await c.key("e", "KeyE", 2 | 8); // Ctrl+Shift+E (bawah, di pane baru)
+await c.waitFor(`document.querySelectorAll('[data-testid=term-pane]').length === 3`, 5000, "split bawah");
+await sleep(2000);
+// isi pane pertama (scrollback sesi SSH) tetap ada = tidak di-remount / sesi tidak dibuka ulang
+const keep = firstText.split("\n").map((l) => l.trim()).filter((l) => /meow-.+-ok/.test(l))[0];
+if (!keep || !(await c.evaluate(`document.querySelector('[data-testid=term-pane] .xterm-rows').innerText.includes(${JSON.stringify(keep)})`)))
+  throw new Error("pane pertama di-remount saat split (scrollback hilang)");
+const geo = await c.evaluate(`JSON.stringify([...document.querySelectorAll('.tab-body:not([style*="none"]) [data-testid=term-pane]')].map(p => { const r = p.getBoundingClientRect(); const s = p.querySelector('.xterm-screen').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height), Math.round(s.width), Math.round(s.height)] }))`).then(JSON.parse);
+const area = await c.evaluate(`(() => { const r = document.querySelector('.tab-body:not([style*="none"])').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] })()`);
+const [a, b, cc] = geo;
+const near = (x, y, tol = 6) => Math.abs(x - y) <= tol;
+// kiri penuh tinggi; kanan atas & kanan bawah berbagi kolom kanan; tidak keluar area tab
+if (!(near(a[3], area[3], 4) && near(b[0], cc[0]) && near(b[2], cc[2]) && cc[1] > b[1] && near(a[2] + b[2], area[2], 8)))
+  throw new Error("tata letak split salah: " + JSON.stringify({ area, geo }));
+for (const g of geo) {
+  if (g[1] + g[3] > area[1] + area[3] + 1) throw new Error("pane melewati area tab: " + JSON.stringify(g));
+  if (g[4] < g[2] - 40 || g[5] < g[3] - 40) throw new Error("terminal tidak mengisi pane: " + JSON.stringify(g));
+}
+ok(`split kanan + bawah: 3 pane [kiri ${a[2]}x${a[3]}, kanan-atas ${b[2]}x${b[3]}, kanan-bawah ${cc[2]}x${cc[3]}], sesi lama tetap (tanpa remount), xterm mengisi pane`);
+// tutup pane bawah agar sisa skenario tetap 2 pane
+await c.evaluate(`(() => { const p = [...document.querySelectorAll('.tab-body:not([style*="none"]) [data-testid=term-pane]')][2]; p.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); return 1 })()`);
+await c.key("w", "KeyW", 2 | 8);
+await c.waitFor(`document.querySelectorAll('[data-testid=term-pane]').length === 2`, 5000, "tutup pane");
+void sidsBefore;
 
 await c.clickText(".local-btn", "Terminal lokal");
 await c.waitFor(`document.querySelectorAll('.tab').length === 2`, 5000, "tab lokal");

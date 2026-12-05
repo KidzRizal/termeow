@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { leaves, MAX_PANES, neighbor, remove, setRatio, split, type PaneNode } from "./layout";
+import { leaves, MAX_PANES, neighbor, rects, remove, setRatio, split, type PaneNode } from "./layout";
 
 describe("layout", () => {
   it("split dan remove menjaga urutan", () => {
@@ -30,5 +30,24 @@ describe("layout", () => {
     expect(neighbor(t, "a", 1)).toBe("b");
     expect(neighbor(t, "a", -1)).toBe("b");
     expect(neighbor(t, "zzz", 1)).toBe("a");
+  });
+});
+
+describe("rects", () => {
+  it("split kanan berdampingan, split bawah bertumpuk", () => {
+    let root: PaneNode = { kind: "leaf", id: "a" };
+    root = split(root, "a", "row", "b");
+    let r = rects(root);
+    expect(r.panes).toEqual([
+      { id: "a", x: 0, y: 0, w: 0.5, h: 1 },
+      { id: "b", x: 0.5, y: 0, w: 0.5, h: 1 },
+    ]);
+    expect(r.splitters).toHaveLength(1);
+    expect(r.splitters[0]).toMatchObject({ dir: "row", at: 0.5 });
+    root = split(root, "b", "col", "c");
+    r = rects(root);
+    expect(r.panes.find((p) => p.id === "b")).toEqual({ id: "b", x: 0.5, y: 0, w: 0.5, h: 0.5 });
+    expect(r.panes.find((p) => p.id === "c")).toEqual({ id: "c", x: 0.5, y: 0.5, w: 0.5, h: 0.5 });
+    expect(r.splitters.find((s) => s.dir === "col")).toMatchObject({ at: 0.5, parent: { x: 0.5, y: 0, w: 0.5, h: 1 } });
   });
 });
