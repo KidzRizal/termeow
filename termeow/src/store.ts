@@ -8,7 +8,11 @@ export interface Pane {
   sid: number | null;
   title: string;
   /** cara membuka ulang (reconnect) */
-  origin: { kind: "host"; hostId: string } | { kind: "local"; shell: string | null } | { kind: "quick"; spec: string };
+  origin:
+    | { kind: "host"; hostId: string }
+    | { kind: "local"; shell: string | null }
+    | { kind: "quick"; spec: string }
+    | { kind: "sftp"; hostId: string };
   status: PaneStatus;
   message?: string;
   /** Koneksi hilang (bukan shell selesai) -> kandidat auto-reconnect. */
@@ -19,7 +23,23 @@ export interface Pane {
 export interface Tab { id: string; root: PaneNode; focused: string; broadcast: boolean }
 export interface PendingPrompt { sid: number; promptId: number; prompt: Prompt; paneTitle: string }
 
-export type View = "hosts" | "keys" | "known" | "settings";
+export type View = "hosts" | "snippets" | "forwards" | "keys" | "known" | "settings";
+
+/** Transfer SFTP yang sedang/sudah berjalan (SFT-03). */
+export interface Transfer {
+  id: number;
+  sid: number;
+  dir: "up" | "down";
+  name: string;
+  local: string;
+  remote: string;
+  done: number;
+  total: number;
+  status: "running" | "done" | "error" | "cancelled";
+  error?: string;
+}
+/** Port forward yang aktif: rule id -> status sesi. */
+export interface ForwardRun { sid: number; port?: number; active: number; status: "starting" | "running" | "error" | "stopped"; message?: string }
 
 interface State {
   data: AllData;
@@ -32,6 +52,8 @@ interface State {
   sidebarOpen: boolean;
   paletteOpen: boolean;
   toast: { text: string; kind: "ok" | "err" } | null;
+  transfers: Transfer[];
+  forwards: Record<string, ForwardRun>;
 
   refresh: () => Promise<void>;
   loadSettings: () => Promise<void>;
@@ -71,6 +93,8 @@ export const useStore = create<State>((set, get) => ({
   sidebarOpen: true,
   paletteOpen: false,
   toast: null,
+  transfers: [],
+  forwards: {},
 
   refresh: async () => set({ data: await api.listAll() }),
   loadSettings: async () => set({ settings: await api.getSettings() }),

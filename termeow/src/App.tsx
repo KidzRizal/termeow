@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, onOutput, onSessionEvent, onVaultLocked, type AppInfo, type Host, type RecoveryChallenge, type VaultStatus } from "./api";
+import { api, onExecResult, onForward, onOutput, onSessionEvent, onTransfer, onVaultLocked, type AppInfo, type Host, type RecoveryChallenge, type VaultStatus } from "./api";
 import { useStore } from "./store";
 import { setLang, t } from "./lib/i18n";
 import { applyUiTheme, themeById } from "./lib/themes";
@@ -10,6 +10,8 @@ import { Workspace } from "./term/Workspace";
 import { CreateVault, RecoveryFlow, UnlockVault } from "./components/VaultScreens";
 import { HostsPanel, NavRail } from "./components/Sidebar";
 import { KeysPanel, KnownHostsPanel, SettingsPanel } from "./components/Panels";
+import { ForwardsPanel, SnippetsPanel, noteEarlyForward, startForward } from "./components/M2Panels";
+import { m2 } from "./api";
 import { PromptDialog } from "./components/PromptDialog";
 import { Icon, Modal } from "./components/ui";
 
@@ -56,7 +58,15 @@ export function App() {
     const offs = [
       onOutput((sid, d) => route(sid, d)),
       onSessionEvent((e) => {
+        window.dispatchEvent(new CustomEvent("termeow-session", { detail: e }));
         const s = useStore.getState();
+        const fw = Object.entries(s.forwards).find(([, f]) => f.sid === e.sid);
+        if (fw && (e.type === "error" || e.type === "exit")) {
+          const [rid, f] = fw;
+          useStore.setState({ forwards: { ...s.forwards, [rid]: { ...f, status: e.type === "error" ? "error" : "stopped", message: e.type === "error" ? e.message : e.reason } } });
+          return;
+        }
+        if (fw && e.type === "ready") return;
         const pane = s.paneBySid(e.sid);
         // Event bisa tiba sebelum pane menyimpan sid-nya (balasan invoke vs event): tunda.
         if (!pane && e.type !== "prompt" && e.type !== "host_key_saved") {
@@ -83,6 +93,19 @@ export function App() {
             break;
         }
       }),
+      onTransfer(
+        (p) => useStore.setState((s) => ({ transfers: s.transfers.map((x) => (x.id === p.id ? { ...x, done: p.done, total: p.total } : x)) })),
+        (d) => useStore.setState((s) => ({
+          transfers: s.transfers.map((x) => (x.id === d.id ? { ...x, status: d.cancelled ? "cancelled" : d.error ? "error" : "done", error: d.error ?? undefined, done: d.error || d.cancelled ? x.done : Math.max(x.total, x.done), total: Math.max(x.total, x.done) } : x)),
+        })),
+      ).then((u) => () => u.forEach((f) => f())),
+      onForward((e) => useStore.setState((s) => {
+        const entry = Object.entries(s.forwards).find(([, f]) => f.sid === e.sid);
+        if (!entry) { noteEarlyForward(e.sid, { port: e.bound_port, active: e.active }); return {}; }
+        const [rid, f] = entry;
+        return { forwards: { ...s.forwards, [rid]: { ...f, status: "running", port: e.bound_port ?? f.port, active: e.active ?? f.active } } };
+      })),
+      onExecResult((e) => window.dispatchEvent(new CustomEvent("termeow-exec", { detail: e }))),
       onVaultLocked(() => {
         setStartup(false);
         useStore.getState().resetSessions();
@@ -112,7 +135,20 @@ export function App() {
     await reloadStatus();
   }, [reloadStatus]);
 
-  const connectHost = useCallback((h: Host) => st.openTab({ title: h.alias, origin: { kind: "host", hostId: h.id } }), [st]);
+  const connectHost = useCallback((h: Host) => {
+    st.openTab({ title: h.alias, origin: { kind: "host", hostId: h.id } });
+    // rule port forwarding auto-start untuk host ini (07 §3: PF auto-start)
+    m2.pfList()
+      .then((rules) => {
+        const fw = useStore.getState().forwards;
+        for (const r of rules) {
+          const cur = fw[r.id];
+          if (r.host_id === h.id && r.auto_start && !(cur && (cur.status === "running" || cur.status === "starting"))) startForward(r);
+        }
+      })
+      .catch(() => {});
+  }, [st]);
+  const openSftp = useCallback((h: Host) => st.openTab({ title: `SFTP · ${h.alias}`, origin: { kind: "sftp", hostId: h.id } }), [st]);
   const openLocal = useCallback(() => {
     const shell = useStore.getState().settings?.default_local_shell ?? null;
     st.openTab({ title: (shell ?? info?.default_shell ?? "local").split(/[\\/]/).pop()!.replace(/\.exe$/i, ""), origin: { kind: "local", shell } });
@@ -134,6 +170,7 @@ export function App() {
       else if (cs && e.code === "KeyE") s.splitPane("col");
       else if (cs && e.code === "KeyB") s.toggleBroadcast();
       else if (cs && e.code === "KeyW" && tab) s.closePane(tab.focused);
+      else if (cs && e.code === "KeyS") s.setView("snippets");
       else if (e.ctrlKey && (e.code === "Tab" || e.code === "PageDown" || e.code === "PageUp") && s.tabs.length) {
         const i = s.tabs.findIndex((x) => x.id === s.activeTab);
         const d = e.code === "PageUp" || (e.code === "Tab" && e.shiftKey) ? -1 : 1;
@@ -153,7 +190,9 @@ export function App() {
   if (phase === "locked" && status) return <UnlockVault status={status} onUnlocked={enter} allowAuto={startup} />;
 
   const panel =
-    st.view === "hosts" ? <HostsPanel onConnect={connectHost} onLocal={openLocal} onQuick={quick} />
+    st.view === "hosts" ? <HostsPanel onConnect={connectHost} onLocal={openLocal} onQuick={quick} onSftp={openSftp} />
+    : st.view === "snippets" ? <SnippetsPanel />
+    : st.view === "forwards" ? <ForwardsPanel />
     : st.view === "keys" ? <KeysPanel />
     : st.view === "known" ? <KnownHostsPanel />
     : <SettingsPanel info={info} dataDir={status?.data_dir ?? ""} status={status} onStatus={() => { api.vaultStatus().then(setStatus).catch(() => {}); }} />;
@@ -222,6 +261,8 @@ function Palette({ onClose, onHost, onLocal, onQuick, onLock }: { onClose: () =>
       { label: t("split_down"), hint: "Ctrl+Shift+E", run: () => st.splitPane("col") },
       { label: "Broadcast", hint: "Ctrl+Shift+B", run: () => st.toggleBroadcast() },
       { label: t("new_host"), run: () => { st.setView("hosts"); setTimeout(() => (document.querySelector("[data-testid=new-host]") as HTMLButtonElement | null)?.click(), 0); } },
+      { label: t("snippets"), hint: "Ctrl+Shift+S", run: () => st.setView("snippets") },
+      { label: t("port_forwarding"), run: () => st.setView("forwards") },
       { label: t("keys"), run: () => st.setView("keys") },
       { label: t("known_hosts"), run: () => st.setView("known") },
       { label: t("settings"), run: () => st.setView("settings") },

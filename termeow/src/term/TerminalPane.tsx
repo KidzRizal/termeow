@@ -19,6 +19,7 @@ function openFor(p: Pane, cols: number, rows: number) {
     case "host": return api.openHost(p.origin.hostId, cols, rows);
     case "local": return api.openLocal(p.origin.shell, cols, rows);
     case "quick": return api.quickConnect(p.origin.spec, cols, rows);
+    case "sftp": throw new Error("bukan pane terminal");
   }
 }
 

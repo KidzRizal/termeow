@@ -38,10 +38,22 @@ export function groupPath(id: string | null, groups: Group[]): string {
   return parts.join(" / ");
 }
 
+/** "NAMA=nilai" per baris -> pasangan; baris tanpa "=" atau nama kosong dibuang. */
+export function parseEnv(text: string): [string, string][] {
+  const out: [string, string][] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const i = line.indexOf("=");
+    if (i <= 0) continue;
+    const k = line.slice(0, i).trim();
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) out.push([k, line.slice(i + 1)]);
+  }
+  return out;
+}
+
 const blank = (groupId: string | null): HostInput => ({
   id: "", group_id: groupId, alias: "", address: "", protocol: "ssh", port: null, username: null,
   identity_id: null, key_id: null, keepalive_secs: null, tag_ids: [], color: null, notes: null, pinned: false, local_shell: null,
-  password: null,
+  password: null, jump_host_ids: [], env: [],
 });
 
 export function HostForm({ host, groupId, onClose }: { host?: Host; groupId?: string | null; onClose: () => void }) {
@@ -51,6 +63,7 @@ export function HostForm({ host, groupId, onClose }: { host?: Host; groupId?: st
   const [clearPw, setClearPw] = useState(false);
   const [askCopy, setAskCopy] = useState(false);
   const [newTag, setNewTag] = useState("");
+  const [envText, setEnvText] = useState(() => (host?.env ?? []).map(([k, v]) => `${k}=${v}`).join("\n"));
   const [err, setErr] = useState("");
   const inh = useMemo(() => inheritedFor(f.group_id, data.groups), [f.group_id, data.groups]);
   const set = <K extends keyof HostInput>(k: K, v: HostInput[K]) => setF({ ...f, [k]: v });
@@ -65,7 +78,8 @@ export function HostForm({ host, groupId, onClose }: { host?: Host; groupId?: st
         const existing = data.tags.find((x) => x.name.toLowerCase() === newTag.trim().toLowerCase());
         tagIds.push(existing ? existing.id : await api.saveTag({ id: "", name: newTag.trim() }));
       }
-      await api.saveHost({ ...f, tag_ids: [...new Set(tagIds)], password: clearPw ? "" : pw ? pw : null });
+      const env = parseEnv(envText);
+      await api.saveHost({ ...f, env, tag_ids: [...new Set(tagIds)], password: clearPw ? "" : pw ? pw : null });
       await refresh();
       notify(t("saved"));
       onClose();
@@ -117,6 +131,28 @@ export function HostForm({ host, groupId, onClose }: { host?: Host; groupId?: st
             </Field>
             <Field label={t("keepalive")}>
               <input type="number" min={0} max={3600} value={f.keepalive_secs ?? ""} placeholder="30" onChange={(e) => set("keepalive_secs", e.target.value ? Number(e.target.value) : null)} />
+            </Field>
+            <div className="field span2">
+              <span className="field-label">{t("jump_hosts")} <span className="dim tiny">{t("jump_hint")}</span></span>
+              <div className="chips" data-testid="jump-hosts">
+                {f.jump_host_ids.map((id, idx) => (
+                  <span key={id} className="chip on">
+                    {idx + 1}. {data.hosts.find((x) => x.id === id)?.alias ?? "?"}
+                    <button type="button" className="chip-x" aria-label={t("delete")} onClick={() => set("jump_host_ids", f.jump_host_ids.filter((x) => x !== id))}>✕</button>
+                  </span>
+                ))}
+                {f.jump_host_ids.length < 5 && (
+                  <select className="chip-select" value="" onChange={(e) => e.target.value && set("jump_host_ids", [...f.jump_host_ids, e.target.value])} aria-label={t("add_hop")}>
+                    <option value="">{t("add_hop")}</option>
+                    {data.hosts
+                      .filter((x) => x.protocol === "ssh" && x.id !== f.id && !f.jump_host_ids.includes(x.id))
+                      .map((x) => <option key={x.id} value={x.id}>{x.alias}</option>)}
+                  </select>
+                )}
+              </div>
+            </div>
+            <Field label={t("env_vars")} hint={t("env_hint")}>
+              <textarea rows={2} spellCheck={false} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder="LANG=id_ID.UTF-8" />
             </Field>
           </>
         ) : (

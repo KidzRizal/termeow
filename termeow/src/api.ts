@@ -10,6 +10,8 @@ export interface HostDefaults {
   port?: number | null;
   identity_id?: string | null;
   keepalive_secs?: number | null;
+  jump_host_ids?: string[];
+  env?: [string, string][];
 }
 export interface Host {
   id: string;
@@ -28,6 +30,8 @@ export interface Host {
   notes: string | null;
   pinned: boolean;
   local_shell: string | null;
+  jump_host_ids: string[];
+  env: [string, string][];
 }
 export interface HostInput extends Omit<Host, "has_password"> {
   /** undefined/null = tidak diubah, "" = hapus */
@@ -156,6 +160,78 @@ export const api = {
   close: (sid: number) => invoke<void>("session_close", { sid }),
   answer: (promptId: number, answer: PromptAnswer) => invoke<void>("prompt_answer", { promptId, answer }),
 };
+
+// ---------- M2: SFTP, port forwarding, snippet, import, backup ----------
+export type FileKind = "file" | "dir" | "symlink" | "other";
+export interface FileEntry { name: string; path: string; kind: FileKind; size: number; mode: number | null; mtime: number | null; link_target: string | null }
+export interface LocalEntry { name: string; path: string; kind: FileKind; size: number; mtime: number | null }
+export type SftpOp =
+  | { op: "realpath"; path: string }
+  | { op: "list"; path: string }
+  | { op: "stat"; path: string }
+  | { op: "mkdir"; path: string }
+  | { op: "remove"; path: string; recursive: boolean }
+  | { op: "rename"; from: string; to: string }
+  | { op: "chmod"; path: string; mode: number }
+  | { op: "symlink"; target: string; link: string }
+  | { op: "upload"; transfer_id: number; local: string; remote: string }
+  | { op: "download"; transfer_id: number; remote: string; local: string };
+export type SftpReply =
+  | { type: "done" }
+  | { type: "path"; path: string }
+  | { type: "entries"; path: string; entries: FileEntry[] }
+  | { type: "entry"; entry: FileEntry }
+  | { type: "error"; message: string; code: number | null };
+export type ForwardKind = "local" | "remote" | "dynamic";
+export interface PfRule { id: string; host_id: string; label: string; kind: ForwardKind; bind_host: string; bind_port: number; dest_host: string; dest_port: number; auto_start: boolean }
+export interface Snippet { id: string; name: string; script: string; package: string | null; variables: string[] }
+export interface ImportedHost { alias: string; address: string; port: number | null; username: string | null; jump: string[]; group: string | null; identity_file: string | null; exists: boolean }
+export interface ImportPreview { format: "ssh_config" | "putty" | "csv"; hosts: ImportedHost[]; warnings: string[] }
+export interface BackupPreview { created_at: number; app_version: string; counts: [string, number][] }
+
+export const m2 = {
+  sftpOpen: (hostId: string) => invoke<Opened>("sftp_open", { hostId }),
+  sftpOp: (sid: number, op: SftpOp) => invoke<number>("sftp_op", { sid, op }),
+  transferCancel: (transferId: number) => invoke<void>("transfer_cancel", { transferId }),
+  localList: (path: string | null) => invoke<[string, LocalEntry[]]>("local_list", { path }),
+  localParent: (path: string) => invoke<string | null>("local_parent", { path }),
+  pfList: () => invoke<PfRule[]>("pf_list"),
+  pfSave: (rule: PfRule, confirmExposed: boolean) => invoke<string>("pf_save", { rule, confirmExposed }),
+  pfDelete: (id: string) => invoke<void>("pf_delete", { id }),
+  pfStart: (ruleId: string) => invoke<Opened>("pf_start", { ruleId }),
+  snippetList: () => invoke<Snippet[]>("snippet_list"),
+  snippetSave: (snippet: Snippet) => invoke<string>("snippet_save", { snippet }),
+  snippetDelete: (id: string) => invoke<void>("snippet_delete", { id }),
+  snippetRender: (id: string, values: [string, string][]) => invoke<string>("snippet_render", { id, values }),
+  snippetRun: (id: string, values: [string, string][], sids: number[]) => invoke<void>("snippet_run", { id, values, sids }),
+  keyInstall: (keyId: string, hostId: string) => invoke<Opened>("key_install", { keyId, hostId }),
+  importPick: () => invoke<ImportPreview | null>("import_pick"),
+  importCommit: (indices: number[], groupName: string | null) => invoke<number>("import_commit", { indices, groupName }),
+  backupExport: (masterPassword: string, backupPassword: string | null, recoveryWords: string | null) =>
+    invoke<string | null>("backup_export", { masterPassword, backupPassword, recoveryWords }),
+  backupOpen: (backupPassword: string | null, recoveryWords: string | null) =>
+    invoke<BackupPreview | null>("backup_open", { backupPassword, recoveryWords }),
+  backupRestore: (replace: boolean, masterPassword: string) => invoke<number>("backup_restore", { replace, masterPassword }),
+};
+
+export function onSftpResult(cb: (e: { sid: number; req_id: number; reply: SftpReply }) => void): Promise<UnlistenFn> {
+  return listen<{ sid: number; req_id: number; reply: SftpReply }>("sftp-result", (e) => cb(e.payload));
+}
+export function onTransfer(
+  progress: (e: { id: number; done: number; total: number; current: string }) => void,
+  done: (e: { id: number; error: string | null; cancelled: boolean }) => void,
+): Promise<UnlistenFn[]> {
+  return Promise.all([
+    listen<{ id: number; done: number; total: number; current: string }>("transfer-progress", (e) => progress(e.payload)),
+    listen<{ id: number; error: string | null; cancelled: boolean }>("transfer-done", (e) => done(e.payload)),
+  ]);
+}
+export function onForward(cb: (e: { sid: number; bound_port?: number; active?: number }) => void): Promise<UnlistenFn> {
+  return listen<{ sid: number; bound_port?: number; active?: number }>("forward-event", (e) => cb(e.payload));
+}
+export function onExecResult(cb: (e: { sid: number; exit_code: number | null; stdout: string; stderr: string }) => void): Promise<UnlistenFn> {
+  return listen<{ sid: number; exit_code: number | null; stdout: string; stderr: string }>("exec-result", (e) => cb(e.payload));
+}
 
 export function onOutput(cb: (sid: number, data: Uint8Array) => void): Promise<UnlistenFn> {
   return listen<{ sid: number; data: string }>("term-output", (e) => cb(e.payload.sid, b64decode(e.payload.data)));

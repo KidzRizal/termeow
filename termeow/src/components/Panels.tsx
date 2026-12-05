@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { BackupSection, InstallKeyDialog } from "./M2Panels";
 import { api, errCode, errMsg, type AppInfo, type Identity, type IdentityInput, type RecoveryChallenge, type SecurityMode, type Settings, type VaultStatus } from "../api";
 import { useStore } from "../store";
 import { LANGS, setLang, t } from "../lib/i18n";
@@ -11,6 +12,7 @@ export function KeysPanel() {
   const [gen, setGen] = useState(false);
   const [imp, setImp] = useState(false);
   const [ident, setIdent] = useState<Identity | "new" | null>(null);
+  const [install, setInstall] = useState<string | null>(null);
   const del = async (kind: "key" | "identity", id: string, name: string) => {
     if (!confirm(t("confirm_delete", { name }))) return;
     try {
@@ -37,6 +39,7 @@ export function KeysPanel() {
             </div>
             <div className="row-actions show">
               <button className="icon-btn" title={t("copy_public")} onClick={async () => { await copyText(k.public_key); notify(t("copied")); }}>⧉</button>
+              <button className="icon-btn" title={t("install_key")} onClick={() => setInstall(k.id)} data-testid="install-key"><Icon name="import" /></button>
               <button className="icon-btn" title={t("delete")} onClick={() => del("key", k.id, k.label)}><Icon name="trash" /></button>
             </div>
           </div>
@@ -61,6 +64,7 @@ export function KeysPanel() {
           </div>
         ))}
       </div>
+      {install && <InstallKeyDialog keyId={install} onClose={() => setInstall(null)} />}
       {gen && <GenerateKey onClose={() => setGen(false)} />}
       {imp && <ImportKey onClose={() => setImp(false)} />}
       {ident && <IdentityForm identity={ident === "new" ? undefined : ident} onClose={() => setIdent(null)} />}
@@ -339,6 +343,7 @@ export function SettingsPanel({ info, dataDir, status, onStatus }: { info: AppIn
           <button className="btn small" onClick={() => setChpw(true)}>{t("change_password")}</button>
           <button className="btn small" onClick={() => setRegen(true)}>{t("regenerate_recovery")}</button>
         </div>
+        <BackupSection />
         <h3 className="section-title">{t("about")}</h3>
         <p className="small">Termeow {info?.version} · {info?.os}</p>
         <p className="tiny dim">{t("core_mode")}: {info?.core_mode}</p>

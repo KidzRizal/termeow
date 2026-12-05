@@ -71,6 +71,9 @@ export function Icon({ name }: { name: string }) {
     menu: <path d="M4 6h16M4 12h16M4 18h16" />,
     search: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></>,
     pin: <path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7" />,
+    snippet: <><path d="M8 6l-5 6 5 6M16 6l5 6-5 6" /><path d="M14 4l-4 16" /></>,
+    forward: <><path d="M4 8h12l-3-3M20 16H8l3 3" /></>,
+    import: <><path d="M12 4v11M7 10l5 5 5-5" /><path d="M4 18v2h16v-2" /></>,
   };
   return (
     <svg className="icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

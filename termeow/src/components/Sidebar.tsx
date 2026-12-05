@@ -5,11 +5,14 @@ import { bestScore } from "../lib/fuzzy";
 import { t } from "../lib/i18n";
 import { GroupForm, HostForm, groupPath } from "./HostForm";
 import { Icon } from "./ui";
+import { ImportDialog } from "./M2Panels";
 
 export function NavRail({ onLock }: { onLock: () => void }) {
   const { view, setView, sidebarOpen } = useStore();
   const items: { v: View; icon: string; label: string }[] = [
     { v: "hosts", icon: "hosts", label: t("hosts") },
+    { v: "snippets", icon: "snippet", label: t("snippets") },
+    { v: "forwards", icon: "forward", label: t("port_forwarding") },
     { v: "keys", icon: "keys", label: t("keys") },
     { v: "known", icon: "shield", label: t("known_hosts") },
     { v: "settings", icon: "gear", label: t("settings") },
@@ -29,7 +32,8 @@ export function NavRail({ onLock }: { onLock: () => void }) {
   );
 }
 
-export function HostsPanel({ onConnect, onLocal, onQuick }: { onConnect: (h: Host) => void; onLocal: () => void; onQuick: (spec: string) => void }) {
+export function HostsPanel({ onConnect, onLocal, onQuick, onSftp }: { onConnect: (h: Host) => void; onLocal: () => void; onQuick: (spec: string) => void; onSftp: (h: Host) => void }) {
+  const [importing, setImporting] = useState(false);
   const { data, refresh, notify } = useStore();
   const [q, setQ] = useState("");
   const [quick, setQuick] = useState("");
@@ -72,6 +76,7 @@ export function HostsPanel({ onConnect, onLocal, onQuick }: { onConnect: (h: Hos
       </div>
       <div className="row-actions">
         <button className="icon-btn" title={t("connect")} onClick={() => onConnect(h)}><Icon name="bolt" /></button>
+        {h.protocol === "ssh" && <button className="icon-btn" title={t("open_sftp")} onClick={() => onSftp(h)} data-testid="host-sftp"><Icon name="folder" /></button>}
         <button className="icon-btn" title={t("edit")} onClick={() => setEdit({ host: h })}><Icon name="edit" /></button>
         <button className="icon-btn" title={t("delete")} onClick={() => del(h)}><Icon name="trash" /></button>
       </div>
@@ -111,6 +116,7 @@ export function HostsPanel({ onConnect, onLocal, onQuick }: { onConnect: (h: Hos
       <div className="panel-head">
         <h2>{t("hosts")}</h2>
         <span className="spacer" />
+        <button className="icon-btn" title={t("import_hosts")} onClick={() => setImporting(true)} data-testid="import-hosts"><Icon name="import" /></button>
         <button className="icon-btn" title={t("new_group")} onClick={() => setEditGroup({})}><Icon name="folder" /></button>
         <button className="icon-btn" title={t("new_host")} onClick={() => setEdit({})} data-testid="new-host"><Icon name="plus" /></button>
       </div>
@@ -133,6 +139,7 @@ export function HostsPanel({ onConnect, onLocal, onQuick }: { onConnect: (h: Hos
         )}
       </div>
       {edit && <HostForm host={edit.host} groupId={edit.groupId} onClose={() => setEdit(null)} />}
+      {importing && <ImportDialog onClose={() => setImporting(false)} />}
       {editGroup && <GroupForm group={editGroup.group} parentId={editGroup.parentId} onClose={() => setEditGroup(null)} />}
     </div>
   );

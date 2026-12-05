@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { useStore, type Tab } from "../store";
 import { leaves, setRatio, type PaneNode } from "../lib/layout";
 import { TerminalPane } from "./TerminalPane";
+import { SftpTab } from "../components/Sftp";
 import { Icon } from "../components/ui";
 import { t } from "../lib/i18n";
 
@@ -13,6 +14,7 @@ function Node({ node, tab, active }: { node: PaneNode; tab: Tab; active: boolean
   if (node.kind === "leaf") {
     const p = panes[node.id];
     if (!p) return null;
+    if (p.origin.kind === "sftp") return <SftpTab pane={p} active={active} />;
     return <TerminalPane pane={p} tabId={tab.id} active={active} focused={tab.focused === node.id} />;
   }
   const startDrag = (e: React.MouseEvent) => {
@@ -71,6 +73,13 @@ export function Workspace({ onNewTab }: { onNewTab: () => void }) {
         <span className="spacer" />
         {active && (
           <div className="tab-tools">
+            {(() => {
+              const fp = panes[active.focused];
+              const hid = fp && (fp.origin.kind === "host" || fp.origin.kind === "sftp") ? fp.origin.hostId : null;
+              return hid && fp.origin.kind === "host" ? (
+                <button className="icon-btn" title={t("open_sftp")} data-testid="open-sftp" onClick={() => st.openTab({ title: `SFTP · ${fp.title}`, origin: { kind: "sftp", hostId: hid } })}><Icon name="folder" /></button>
+              ) : null;
+            })()}
             <button className="icon-btn" title={`${t("split_right")} (Ctrl+Shift+D)`} onClick={() => st.splitPane("row")}><Icon name="split_r" /></button>
             <button className="icon-btn" title={`${t("split_down")} (Ctrl+Shift+E)`} onClick={() => st.splitPane("col")}><Icon name="split_d" /></button>
             <button className={`icon-btn ${active.broadcast ? "on" : ""}`} title="Broadcast (Ctrl+Shift+B)" onClick={() => st.toggleBroadcast()}><Icon name="broadcast" /></button>

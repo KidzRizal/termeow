@@ -194,3 +194,48 @@ kbd { background: var(--bg-3); border: 1px solid var(--border); border-bottom-wi
 .ok-text { color: var(--ok); word-break: break-all; }
 .center-text { text-align: center; }
 .row.tight { margin-top: 4px; }
+
+/* ---------- M2: SFTP ---------- */
+.sftp { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.sftp-wait { flex: 1; align-items: center; justify-content: center; }
+.sftp-panes { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--border); min-height: 0; }
+.sftp-side { display: flex; flex-direction: column; background: var(--bg); min-height: 0; min-width: 0; }
+.sftp-bar, .sftp-tools { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.sftp-tools { padding-top: 4px; padding-bottom: 4px; flex-wrap: wrap; }
+.sftp-path { flex: 1; min-width: 60px; font-family: var(--mono, monospace); font-size: 12px; }
+.sftp-list { flex: 1; overflow: auto; padding: 4px 0; }
+.sftp-row { display: flex; gap: 8px; align-items: center; padding: 3px 10px; cursor: default; user-select: none; font-size: 13px; }
+.sftp-row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.sftp-row.on { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.sftp-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sftp-size { width: 72px; text-align: right; font-size: 12px; }
+.sftp-mode { font-size: 11px; }
+.sftp-queue { border-top: 1px solid var(--border); max-height: 34%; overflow: auto; padding: 6px 10px; background: var(--bg-2); }
+.sftp-queue-head { display: flex; align-items: center; margin-bottom: 4px; }
+.transfer { display: grid; grid-template-columns: minmax(120px, 1fr) 2fr auto auto; gap: 10px; align-items: center; font-size: 12px; padding: 2px 0; }
+.transfer .bar { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--fg) 10%, transparent); overflow: hidden; }
+.transfer .bar > div { height: 100%; background: var(--accent); transition: width .15s; }
+.transfer.done .bar > div { background: var(--ok); }
+.transfer.error .bar > div { background: var(--danger); }
+/* ---------- M2: forms ---------- */
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin: 4px 0 8px; }
+.seg-btn { background: none; border: 0; padding: 6px 10px; color: inherit; cursor: pointer; font-size: 12px; }
+.seg-btn.on { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+.chip-x { background: none; border: 0; color: inherit; margin-left: 4px; cursor: pointer; opacity: .7; }
+.chip-select { width: auto; font-size: 12px; padding: 2px 6px; }
+.snippet-code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.snippet-preview { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; white-space: pre-wrap; font-size: 12px; max-height: 160px; overflow: auto; margin: 4px 0 10px; }
+textarea.mono { font-family: var(--mono, monospace); font-size: 12px; }
+.import-list { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); margin: 8px 0; }
+.import-row { display: flex; gap: 8px; align-items: center; padding: 5px 10px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.import-row:last-child { border-bottom: 0; }
+.sftp-tools .btn.danger { padding: 3px 8px; }
+.sftp-tools .btn.danger .icon { width: 15px; height: 15px; }
+.sftp-path { direction: rtl; text-align: left; }
+.sftp-path:focus { direction: ltr; }
+.transfer { grid-template-columns: minmax(110px, 1fr) 2fr minmax(90px, auto) auto; }
+.pf-item { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 10px; background: var(--bg-2); margin-bottom: 6px; }
+.pf-item .item-main span { overflow-wrap: anywhere; word-break: normal; }
+.pf-item .row-actions { justify-content: flex-end; gap: 4px; }
+.toast { pointer-events: none; }
+.sftp-tools { min-height: 36px; box-sizing: border-box; }
