@@ -78,6 +78,7 @@ mod tests {
                     connect_timeout_secs: 15,
                     env: vec![],
                     jump: vec![],
+                    charset: None,
                 }),
                 size: PtySize { cols: 80, rows: 24 },
             },

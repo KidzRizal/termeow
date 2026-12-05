@@ -24,6 +24,7 @@ pub struct HostDto {
     pub local_shell: Option<String>,
     pub jump_host_ids: Vec<String>,
     pub env: Vec<(String, String)>,
+    pub charset: Option<String>,
 }
 
 impl From<&v::Host> for HostDto {
@@ -47,6 +48,7 @@ impl From<&v::Host> for HostDto {
             local_shell: h.local_shell.clone(),
             jump_host_ids: h.jump_host_ids.clone(),
             env: h.env.clone(),
+            charset: h.charset.clone(),
         }
     }
 }
@@ -78,6 +80,8 @@ pub struct HostInput {
     pub jump_host_ids: Vec<String>,
     #[serde(default)]
     pub env: Vec<(String, String)>,
+    #[serde(default)]
+    pub charset: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

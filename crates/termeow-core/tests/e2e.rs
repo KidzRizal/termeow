@@ -237,7 +237,10 @@ impl server::Handler for Srv {
             session.close(channel)?;
             return Ok(());
         }
-        let _ = session.data(channel, format!("echo:{}", String::from_utf8_lossy(data)).into_bytes());
+        // echo byte mentah (tanpa interpretasi UTF-8) agar uji charset melihat byte asli
+        let mut out = b"echo:".to_vec();
+        out.extend_from_slice(data);
+        let _ = session.data(channel, out);
         Ok(())
     }
 }
@@ -306,6 +309,7 @@ fn target(port: u16, user: &str, auth: Vec<Auth2>, known: Vec<KnownHostEntry>) -
         connect_timeout_secs: 5,
         env: vec![],
         jump: vec![],
+        charset: None,
     })
 }
 struct Auth2(termeow_proto::Auth);
@@ -523,6 +527,7 @@ async fn ssh_connection_errors() {
         connect_timeout_secs: 5,
         env: vec![],
         jump: vec![],
+        charset: None,
     });
     c.send(Command::SessionOpen { session_id: 2, target: t, size: size() });
     let ev = c.until(|e| matches!(e, Event::SessionError { session_id: 2, .. }), &mut seen).await;
@@ -908,4 +913,19 @@ async fn exec_target_runs_single_command() {
     let Event::ExecResult { exit_code, stdout, .. } = ev else { unreachable!() };
     assert_eq!((exit_code, String::from_utf8_lossy(&stdout).to_string()), (Some(7), "ran:echo hi".to_string()));
     c.until(|e| matches!(e, Event::SessionExit { session_id: 1, .. }), &mut seen).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ssh_charset_converts_both_directions() {
+    let (port, fp) = start_server(host_key()).await;
+    let mut c = Client::new();
+    let mut t = ssh(port, &fp);
+    t.charset = Some("shift_jis".into());
+    c.send(Command::SessionOpen { session_id: 1, target: Target::Ssh(t), size: size() });
+    let mut seen = vec![];
+    c.until(|e| matches!(e, Event::SessionReady { session_id: 1, .. }), &mut seen).await;
+    // UI mengirim UTF-8 "日本" -> server menerima Shift_JIS 93 FA 96 7B, meng-echo byte itu,
+    // core mendekode kembali menjadi UTF-8 untuk UI.
+    c.send(Command::PtyWrite { session_id: 1, data: "日本\r".as_bytes().to_vec() });
+    c.output_contains(1, "echo:日本").await;
 }

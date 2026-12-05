@@ -32,7 +32,12 @@ export interface Host {
   local_shell: string | null;
   jump_host_ids: string[];
   env: [string, string][];
+  charset: string | null;
 }
+export const CHARSETS = [
+  "utf-8", "iso-8859-1", "iso-8859-2", "iso-8859-5", "iso-8859-15", "windows-1250", "windows-1251",
+  "windows-1252", "koi8-r", "shift_jis", "euc-jp", "euc-kr", "gbk", "gb18030", "big5",
+] as const;
 export interface HostInput extends Omit<Host, "has_password"> {
   /** undefined/null = tidak diubah, "" = hapus */
   password?: string | null;

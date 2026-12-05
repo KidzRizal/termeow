@@ -90,6 +90,9 @@ pub struct Host {
     pub jump_host_ids: Vec<String>,
     #[serde(default)]
     pub env: Vec<(String, String)>,
+    /// Encoding terminal remote (CON-06); None = UTF-8.
+    #[serde(default)]
+    pub charset: Option<String>,
 }
 entity!(Host, "host");
 

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { api, errMsg, type Group, type Host, type HostInput } from "../api";
+import { api, CHARSETS, errMsg, type Group, type Host, type HostInput } from "../api";
 import { useStore } from "../store";
 import { t } from "../lib/i18n";
 import { Field, Modal, PasswordInput } from "./ui";
@@ -53,7 +53,7 @@ export function parseEnv(text: string): [string, string][] {
 const blank = (groupId: string | null): HostInput => ({
   id: "", group_id: groupId, alias: "", address: "", protocol: "ssh", port: null, username: null,
   identity_id: null, key_id: null, keepalive_secs: null, tag_ids: [], color: null, notes: null, pinned: false, local_shell: null,
-  password: null, jump_host_ids: [], env: [],
+  password: null, jump_host_ids: [], env: [], charset: null,
 });
 
 export function HostForm({ host, groupId, onClose }: { host?: Host; groupId?: string | null; onClose: () => void }) {
@@ -153,6 +153,11 @@ export function HostForm({ host, groupId, onClose }: { host?: Host; groupId?: st
             </div>
             <Field label={t("env_vars")} hint={t("env_hint")}>
               <textarea rows={2} spellCheck={false} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder="LANG=id_ID.UTF-8" />
+            </Field>
+            <Field label={t("charset")} hint={t("charset_hint")}>
+              <select value={f.charset ?? "utf-8"} onChange={(e) => set("charset", e.target.value === "utf-8" ? null : e.target.value)} data-testid="charset">
+                {CHARSETS.map((c) => <option key={c} value={c}>{c.toUpperCase()}</option>)}
+              </select>
             </Field>
           </>
         ) : (

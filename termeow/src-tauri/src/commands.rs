@@ -525,6 +525,14 @@ pub fn save_host(state: S<'_>, host: HostInput) -> AppResult<String> {
             return Err(AppError::invalid("Host tidak bisa menjadi jump host dirinya sendiri"));
         }
         h.jump_host_ids = host.jump_host_ids;
+        h.charset = match opt(host.charset) {
+            Some(cs) if cs.eq_ignore_ascii_case("utf-8") => None,
+            Some(cs) if termeow_core::charset::SUPPORTED.contains(&cs.to_ascii_lowercase().as_str()) => {
+                Some(cs.to_ascii_lowercase())
+            }
+            Some(cs) => return Err(AppError::invalid(format!("Charset tidak didukung: {cs}"))),
+            None => None,
+        };
         h.env = host
             .env
             .into_iter()
@@ -778,6 +786,7 @@ fn one_target(v: &Vault, r: &v::ResolvedHost) -> AppResult<proto::SshTarget> {
         connect_timeout_secs: 15,
         env: r.env.clone(),
         jump: vec![],
+        charset: None,
     })
 }
 
@@ -793,6 +802,7 @@ pub(crate) fn host_target(v: &Vault, host_id: &str) -> AppResult<(proto::SshTarg
         return Err(AppError::invalid("Username belum diisi (host, identity, atau grup)"));
     }
     let mut t = one_target(v, &r)?;
+    t.charset = host.charset.clone().filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("utf-8"));
     for h in &hops {
         t.jump.push(one_target(v, h)?);
     }
@@ -885,6 +895,7 @@ pub fn session_quick_connect(state: S<'_>, spec: String, cols: u16, rows: u16) -
         connect_timeout_secs: 15,
         env: vec![],
         jump: vec![],
+        charset: None,
     };
     state.send(Command::SessionOpen { session_id: sid, target: proto::Target::Ssh(target), size: size(cols, rows) })?;
     Ok(OpenedSession { sid, title: format!("{user}@{host}") })

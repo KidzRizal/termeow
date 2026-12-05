@@ -72,6 +72,10 @@ pub struct SshTarget {
     /// diverifikasi terpisah dengan `known_keys` milik hop itu.
     #[serde(default)]
     pub jump: Vec<SshTarget>,
+    /// Encoding terminal remote (CON-06), label WHATWG mis. "windows-1252",
+    /// "shift_jis", "gbk". None/"utf-8" = tanpa konversi.
+    #[serde(default)]
+    pub charset: Option<String>,
 }
 
 pub const MAX_JUMP_HOPS: usize = 5;

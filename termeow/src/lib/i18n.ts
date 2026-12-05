@@ -238,6 +238,8 @@ const id = {
   link_username: "Username",
   ssh_handler: "Buka link ssh:// dengan Termeow",
   ssh_handler_hint: "Link selalu meminta konfirmasi; tidak pernah tersambung otomatis.",
+  charset: "Encoding terminal",
+  charset_hint: "Untuk server lama yang tidak memakai UTF-8.",
 };
 type Dict = typeof id;
 const en: Dict = {
@@ -324,6 +326,7 @@ const en: Dict = {
   link_saved_host: "Saved host", link_password_dropped: "The password inside the link was ignored for security.",
   link_invalid: "Invalid link: {msg}", link_unknown_host: "The host in the link was not found in the vault.", link_username: "Username",
   ssh_handler: "Open ssh:// links with Termeow", ssh_handler_hint: "Links always ask for confirmation; they never connect automatically.",
+  charset: "Terminal encoding", charset_hint: "For legacy servers that do not use UTF-8.",
 };
 
 export type Key = keyof Dict;

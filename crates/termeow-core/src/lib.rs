@@ -4,6 +4,7 @@
 //! - sidecar desktop: binary `termeow-core` (stdio framed MessagePack)
 //! - in-process (Android / fallback): [`run`] dengan [`termeow_proto::channel`]
 
+pub mod charset;
 mod ctx;
 mod forward;
 pub mod keys;

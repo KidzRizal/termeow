@@ -361,6 +361,7 @@ pub(crate) async fn run_session(
         info: SessionInfo { server_banner: banner, kex: None, cipher: None },
     });
 
+    let mut codec = crate::charset::Codec::new(t.charset.as_deref());
     let (mut rd, wr) = channel.split();
     let mut exit_code: Option<i32> = None;
     let mut closed_by_user = false;
@@ -368,8 +369,8 @@ pub(crate) async fn run_session(
     loop {
         tokio::select! {
             msg = rd.wait() => match msg {
-                Some(ChannelMsg::Data { data }) => ctx.emit(Event::PtyOutput { session_id: sid, data: data.to_vec() }),
-                Some(ChannelMsg::ExtendedData { data, .. }) => ctx.emit(Event::PtyOutput { session_id: sid, data: data.to_vec() }),
+                Some(ChannelMsg::Data { data }) => ctx.emit(Event::PtyOutput { session_id: sid, data: codec.decode(&data) }),
+                Some(ChannelMsg::ExtendedData { data, .. }) => ctx.emit(Event::PtyOutput { session_id: sid, data: codec.decode(&data) }),
                 Some(ChannelMsg::ExitStatus { exit_status }) => exit_code = Some(exit_status as i32),
                 Some(ChannelMsg::ExitSignal { signal_name, .. }) => {
                     ctx.log(Some(sid), LogLevel::Info, format!("remote signal: {signal_name:?}"));
@@ -384,6 +385,7 @@ pub(crate) async fn run_session(
             },
             inp = input.recv() => match inp {
                 Some(SessionInput::Write(d)) => {
+                    let d = codec.encode(&d);
                     if let Err(e) = wr.data_bytes(d).await {
                         reason = format!("gagal menulis: {e}");
                         break;
