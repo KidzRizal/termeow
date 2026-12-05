@@ -227,12 +227,14 @@ Host *
     #[test]
     fn first_value_wins_like_openssh() {
         // Host * di awal menimpa nilai spesifik (perilaku OpenSSH yang sama)
-        let r = parse("Host *
+        let r = parse(
+            "Host *
  User a
 Host x
  User b
  Port 2
-");
+",
+        );
         assert_eq!(r.hosts[0].username.as_deref(), Some("a"));
         assert_eq!(r.hosts[0].port, Some(2));
     }

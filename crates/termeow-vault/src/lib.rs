@@ -6,6 +6,7 @@
 //!
 //! Tidak ada rahasia/kunci tersimpan polos di disk.
 
+pub mod backup;
 mod keyslots;
 mod model;
 mod resolve;

@@ -395,6 +395,125 @@ impl Vault {
         Ok(())
     }
 
+    // ---------- backup / restore (VLT-09) ----------
+
+    /// Semua entity aktif sebagai CBOR polos (didekripsi dari envelope).
+    pub fn export_payload(&self, app_version: &str) -> Result<crate::backup::Payload> {
+        let mut st = self.conn.prepare(
+            "SELECT id, type, revision, enc_blob FROM entities WHERE deleted_at IS NULL AND enc_blob IS NOT NULL ORDER BY type, id",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, u64>(2)?, r.get::<_, Vec<u8>>(3)?))
+        })?;
+        let mut entities = vec![];
+        for row in rows {
+            let (id, ty, rev, blob) = row?;
+            let (_, pt) =
+                open_entity(|kv| (kv == self.key_version).then(|| self.vk.clone()), &self.aad(&id, &ty, rev), &blob)?;
+            entities.push(crate::backup::BackupEntity { id, entity_type: ty, revision: rev, data: pt.to_vec() });
+        }
+        Ok(crate::backup::Payload {
+            format: crate::backup::FORMAT.into(),
+            version: crate::backup::VERSION,
+            created_at: now(),
+            app_version: app_version.into(),
+            source_vault_id: self.vault_id.clone(),
+            entities,
+        })
+    }
+
+    pub fn export_backup(
+        &self,
+        app_version: &str,
+        recipients: &[crate::backup::Recipient],
+        scrypt_log_n: u8,
+    ) -> Result<Vec<u8>> {
+        crate::backup::encrypt(&self.export_payload(app_version)?, recipients, scrypt_log_n)
+    }
+
+    /// Backup otomatis lokal terenkripsi BACKUP_KEY (identitas age diturunkan dari LMK),
+    /// maksimal 3 file (rotasi). Dipanggil sebelum restore.
+    pub fn auto_backup(&self, app_version: &str) -> Result<PathBuf> {
+        let dir = self.paths.dir.join("backups");
+        std::fs::create_dir_all(&dir)?;
+        let p = self.export_payload(app_version)?;
+        let id = self.auto_backup_identity();
+        let mut pt = zeroize::Zeroizing::new(Vec::new());
+        ciborium::into_writer(&p, &mut *pt).map_err(|e| VaultError::Invalid(e.to_string()))?;
+        let file = crate::backup::encrypt_to(&id.to_public(), &pt)?;
+        // UUIDv7 penuh: unik dan urut waktu (rotasi menghapus yang tertua).
+        let path = dir.join(format!("auto-{}.tmeow-backup", uuid::Uuid::now_v7().simple()));
+        std::fs::write(&path, file)?;
+        let mut all: Vec<_> = std::fs::read_dir(&dir)?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("auto-")))
+            .collect();
+        all.sort();
+        while all.len() > 3 {
+            let _ = std::fs::remove_file(all.remove(0));
+        }
+        Ok(path)
+    }
+
+    fn auto_backup_identity(&self) -> age::x25519::Identity {
+        crate::backup::identity_from_key(&derive_subkey(&self.lmk, b"termeow/v1/auto-backup"))
+    }
+
+    /// Baca backup otomatis milik vault ini.
+    pub fn read_auto_backup(&self, path: &Path) -> Result<crate::backup::Payload> {
+        crate::backup::decrypt_with(&std::fs::read(path)?, &self.auto_backup_identity())
+    }
+
+    /// Restore isi backup. Merge: entity dari backup menimpa hanya jika id baru atau
+    /// revision backup lebih tinggi. Replace: semua entity lokal dihapus dulu.
+    /// Settings tidak pernah ditimpa (preferensi per perangkat). Backup otomatis
+    /// kondisi sekarang dibuat lebih dulu. Mengembalikan jumlah entity yang ditulis.
+    pub fn restore(&mut self, p: &crate::backup::Payload, replace: bool, app_version: &str) -> Result<usize> {
+        const KNOWN: &[&str] = &["host", "group", "tag", "identity", "ssh_key", "known_host", "pf_rule", "snippet"];
+        self.auto_backup(app_version)?;
+        let tx = self.conn.unchecked_transaction()?;
+        if replace {
+            tx.execute(
+                "UPDATE entities SET deleted_at = ?1, enc_blob = NULL, revision = revision + 1, sync_state = 'dirty'
+                 WHERE deleted_at IS NULL AND type <> 'settings'",
+                params![now()],
+            )?;
+        }
+        let mut n = 0;
+        for e in &p.entities {
+            if !KNOWN.contains(&e.entity_type.as_str()) {
+                continue;
+            }
+            let existing: Option<(String, u64, Option<i64>)> = tx
+                .query_row("SELECT type, revision, deleted_at FROM entities WHERE id = ?1", [&e.id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()?;
+            if let Some((ty, rev, deleted)) = &existing {
+                if ty != &e.entity_type {
+                    continue; // id bentrok dengan tipe lain: lewati
+                }
+                if !replace && deleted.is_none() && *rev >= e.revision {
+                    continue;
+                }
+            }
+            let rev = existing.as_ref().map(|(_, r, _)| (*r).max(e.revision) + 1).unwrap_or(e.revision.max(1));
+            let blob = seal_entity(&self.vk, self.key_version, &self.aad(&e.id, &e.entity_type, rev), &e.data);
+            let t = now();
+            tx.execute(
+                "INSERT INTO entities(id, type, vault_id, revision, key_version, created_at, updated_at, deleted_at, sync_state, enc_blob)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, NULL, 'dirty', ?7)
+                 ON CONFLICT(id) DO UPDATE SET revision = ?4, key_version = ?5, updated_at = ?6,
+                   deleted_at = NULL, sync_state = 'dirty', enc_blob = ?7",
+                params![e.id, e.entity_type, self.vault_id, rev, self.key_version, t, blob],
+            )?;
+            n += 1;
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
     // ---------- helper khusus ----------
 
     pub fn settings(&self) -> Settings {
@@ -589,6 +708,71 @@ mod tests {
         let empty = MemoryStore::default();
         assert!(matches!(Vault::unlock_os(&paths, &empty), Err(VaultError::SecretStore(_))));
         assert!(Vault::unlock_password(&paths, PW).is_ok());
+    }
+
+    #[test]
+    fn backup_roundtrip_merge_replace_and_auto_backup() {
+        use crate::backup::{decrypt, Recipient, Secret};
+        let (_t, paths) = tmp("bk");
+        let (mut v, rk) = Vault::create(&paths, PW, P).unwrap();
+        let a = v.put(Host { alias: "a".into(), address: "a".into(), ..Default::default() }).unwrap();
+        v.put(Host {
+            alias: "b".into(),
+            address: "b".into(),
+            password: Some(termeow_crypto::SecretString::new("rahasia-b")),
+            ..Default::default()
+        })
+        .unwrap();
+        v.put(crate::Snippet { name: "up".into(), script: "uptime".into(), ..Default::default() }).unwrap();
+        let mut s = v.settings();
+        s.font_size = 20;
+        v.save_settings(s).unwrap();
+
+        let by_pw = v.export_backup("t", &[Recipient::Password("password backup kuat")], 10).unwrap();
+        let by_rk = v.export_backup("t", &[Recipient::RecoveryKey(&rk)], 10).unwrap();
+        assert!(!String::from_utf8_lossy(&by_pw).contains("rahasia-b"));
+        let p = decrypt(&by_pw, Secret::Password("password backup kuat")).unwrap();
+        assert_eq!(decrypt(&by_rk, Secret::RecoveryKey(&rk)).unwrap().entities.len(), p.entities.len());
+        let pv = p.preview();
+        assert!(pv.counts.contains(&("host".into(), 2)) && pv.counts.contains(&("snippet".into(), 1)));
+
+        // restore ke vault LAIN (LMK berbeda): password host ikut kembali
+        let (_t2, paths2) = tmp("bk2");
+        let (mut v2, _) = Vault::create(&paths2, PW, P).unwrap();
+        v2.put(Host { alias: "lokal".into(), address: "l".into(), ..Default::default() }).unwrap();
+        let mut s2 = v2.settings();
+        s2.font_size = 11;
+        v2.save_settings(s2).unwrap();
+        assert_eq!(v2.restore(&p, false, "t").unwrap(), 3, "settings tidak direstore");
+        let hosts = v2.list::<Host>().unwrap();
+        assert_eq!(hosts.len(), 3, "merge mempertahankan host lokal");
+        let b = hosts.iter().find(|h| h.alias == "b").unwrap();
+        assert_eq!(b.password.as_ref().unwrap().expose(), "rahasia-b");
+        assert_eq!(v2.settings().font_size, 11);
+
+        // merge lagi: tidak ada yang berubah karena revisi lokal sudah >= backup
+        assert_eq!(v2.restore(&p, false, "t").unwrap(), 0);
+        // ubah lokal lalu replace -> host lokal hilang, data kembali ke isi backup
+        let mut ha = v2.get::<Host>(&a).unwrap();
+        ha.alias = "a-diubah".into();
+        v2.put(ha).unwrap();
+        assert_eq!(v2.restore(&p, true, "t").unwrap(), 3);
+        let mut names: Vec<_> = v2.list::<Host>().unwrap().into_iter().map(|h| h.alias).collect();
+        names.sort();
+        assert_eq!(names, ["a", "b"]);
+
+        // backup otomatis dibuat sebelum setiap restore, dirotasi maks 3, bisa dibaca
+        for _ in 0..3 {
+            v2.restore(&p, false, "t").unwrap();
+        }
+        let dir = paths2.dir.join("backups");
+        let autos: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(autos.len(), 3);
+        let latest = autos.iter().max().unwrap();
+        let ap = v2.read_auto_backup(latest).unwrap();
+        assert!(ap.entities.iter().any(|e| e.entity_type == "host"));
+        // vault lain tidak bisa membaca backup otomatis vault ini
+        assert!(v.read_auto_backup(latest).is_err());
     }
 
     #[test]
