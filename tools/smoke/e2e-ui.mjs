@@ -1,0 +1,185 @@
+// Smoke E2E aplikasi nyata (WebView2 + app host + sidecar core + dev_sshd).
+// Alur: buat vault -> recovery 24 kata -> konfirmasi 3 kata -> tambah host
+// -> connect -> host key unknown (Terima & simpan) -> shell -> ketik perintah
+// -> lock -> unlock -> connect lagi (tanpa prompt host key) -> split -> terminal lokal.
+//
+// Prasyarat: termeow.exe dijalankan dengan
+//   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333
+//   TERMEOW_DATA_DIR=<dir kosong>  TERMEOW_FAST_KDF_FOR_TESTS=1
+// dan dev_sshd berjalan di 127.0.0.1:2222.
+import { connect, sleep } from "./cdp.mjs";
+
+const SHOTS = process.env.SHOTS ?? ".";
+const PW = "kucing-oren-lompat-42";
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+let step = 0;
+const ok = (m) => log(`PASS ${++step}. ${m}`);
+
+const c = await connect();
+await c.send("Page.enable");
+await c.send("Runtime.enable");
+// Perekam event backend (diagnostik saat gagal).
+const installRecorder = () => c.evaluate(`(() => { if (window.__ev) return 1; window.__ev = []; const T = window.__TAURI_INTERNALS__;
+  for (const name of ['session-event','sessions-count','vault-locked']) {
+    const id = T.transformCallback((e) => window.__ev.push([performance.now()|0, name, JSON.stringify(e.payload).slice(0,160)]));
+    T.invoke('plugin:event|listen', { event: name, target: { kind: 'Any' }, handler: id });
+  } return 1 })()`);
+await installRecorder();
+process.on("uncaughtException", async (e) => {
+  console.error("GAGAL:", e.message);
+  try {
+    console.error(await c.evaluate(`JSON.stringify({ev: window.__ev, tabs: [...document.querySelectorAll('.tab')].map(t => t.outerHTML.slice(0, 200)), panes: document.querySelectorAll('[data-testid=term-pane]').length})`));
+    await c.screenshot(`${SHOTS}/fail.png`);
+  } catch {}
+  process.exit(1);
+});
+
+// Buka panel sidebar tanpa toggle (klik ikon aktif = sembunyikan sidebar).
+const openView = (title) => c.evaluate(`(() => { const b = document.querySelector('.rail-btn[title="${title}"]'); if (!(b.classList.contains('on'))) b.click(); return true })()`);
+const termText = (n = 0) => `(() => { const p = document.querySelectorAll('[data-testid=term-pane]')[${n}]; return p ? p.querySelector('.xterm-rows')?.innerText ?? '' : '' })()`;
+
+// 1. onboarding
+await c.waitFor(`document.body.innerText.includes('Buat vault')`, 20000, "layar buat vault");
+await c.type(".card input[type=password]", PW);
+await c.evaluate(`document.querySelectorAll('.card input[type=password]')[1].focus()`);
+await c.send("Input.insertText", { text: PW });
+await c.clickText("button", "Buat vault");
+const words = await c.waitFor(`(() => { const l = document.querySelector('[data-testid=recovery-words]'); return l ? [...l.querySelectorAll('li')].map(li => li.textContent.replace(/^\\d+\\.\\s*/, '').trim()) : null })()`, 30000, "recovery words");
+if (words.length !== 24) throw new Error("recovery key bukan 24 kata: " + words.length);
+ok(`vault dibuat, recovery key 24 kata (${words[0]} … ${words[23]})`);
+await c.screenshot(`${SHOTS}/01-recovery.png`);
+
+await c.clickText("button", "Saya sudah mencatatnya");
+await c.waitFor(`document.body.innerText.includes('Konfirmasi recovery key')`);
+// kata salah dulu -> ditolak
+const labels = await c.evaluate(`[...document.querySelectorAll('.field-label')].map(l => l.textContent)`);
+const idx = labels.map((l) => Number(l.match(/(\d+)/)[1]) - 1);
+const inputs = `.card input`;
+for (let i = 0; i < 3; i++) {
+  await c.evaluate(`document.querySelectorAll('${inputs}')[${i}].focus()`);
+  await c.send("Input.insertText", { text: "salah" });
+}
+await c.clickText("button", "Konfirmasi");
+await c.waitFor(`document.querySelector('.error')?.textContent.includes('tidak cocok')`, 5000, "penolakan kata salah");
+ok("kata recovery salah ditolak");
+for (let i = 0; i < 3; i++) {
+  await c.evaluate(`(() => { const e = document.querySelectorAll('${inputs}')[${i}]; e.focus(); e.select(); })()`);
+  await c.send("Input.insertText", { text: words[idx[i]] });
+}
+await c.clickText("button", "Konfirmasi");
+await c.waitFor(`!!document.querySelector('.app')`, 10000, "masuk app");
+ok(`recovery dikonfirmasi (kata ke-${idx.map((i) => i + 1).join(", ")})`);
+await c.screenshot(`${SHOTS}/02-home.png`);
+
+// 2. tambah grup + host
+await c.click("[data-testid=new-host]");
+await c.waitFor(`document.body.innerText.includes('Host baru')`);
+const setField = async (labelText, value, n = 0) => {
+  await c.evaluate(`(() => { const f = [...document.querySelectorAll('.modal .field')].filter(f => f.querySelector('.field-label')?.textContent.startsWith(${JSON.stringify(labelText)}))[${n}]; const i = f.querySelector('input,textarea'); i.focus(); i.select?.(); })()`);
+  await c.send("Input.insertText", { text: value });
+};
+await setField("Alias", "dev-sshd");
+await setField("Alamat", "127.0.0.1");
+await setField("Port", "2222");
+await setField("Username", "meow");
+await setField("Password", "purr-purr-123");
+await c.evaluate(`document.querySelector('.chip-input').focus()`);
+await c.send("Input.insertText", { text: "lokal" });
+await c.clickText(".modal button", "Simpan");
+await c.waitFor(`[...document.querySelectorAll('[data-testid=host-row]')].some(r => r.textContent.includes('dev-sshd'))`, 5000, "host tersimpan");
+ok("host dev-sshd tersimpan (password terenkripsi, tag #lokal)");
+
+// pencarian fuzzy
+await c.type(".search input", "dvssh");
+await c.waitFor(`document.querySelectorAll('[data-testid=host-row]').length === 1`, 3000, "fuzzy search");
+await c.evaluate(`(() => { const i = document.querySelector('.search input'); i.focus(); i.select(); })()`);
+await c.send("Input.insertText", { text: "zzz" });
+await c.waitFor(`document.querySelectorAll('[data-testid=host-row]').length === 0`, 3000, "fuzzy no match");
+await c.evaluate(`(() => { const i = document.querySelector('.search input'); i.focus(); i.select(); })()`);
+await c.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Delete", code: "Delete", windowsVirtualKeyCode: 46 });
+await c.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Delete", code: "Delete", windowsVirtualKeyCode: 46 });
+ok("fuzzy search host berfungsi");
+
+// 3. connect -> host key unknown
+await c.waitFor(`document.querySelectorAll('[data-testid=host-row]').length === 1`);
+await c.evaluate(`document.querySelector('[data-testid=host-row] button[title=Hubungkan]').click()`);
+const fp = await c.waitFor(`document.querySelector('[data-testid=fp]')?.textContent`, 15000, "dialog host key");
+if (!/^SHA256:/.test(fp)) throw new Error("fingerprint aneh: " + fp);
+await c.screenshot(`${SHOTS}/03-hostkey.png`);
+ok(`dialog host key unknown muncul (${fp})`);
+await c.clickText(".modal button", "Terima & simpan");
+const tReady = Date.now();
+await c.waitFor(`document.querySelector('.tab.active .dot-ok')`, 15000, "sesi ready");
+log(`  ready ${Date.now() - tReady} ms setelah host key diterima`);
+await c.waitFor(`${termText()}.includes('>')`, 15000, "prompt shell remote");
+ok("terhubung ke dev_sshd, shell siap");
+
+// 4. ketik perintah di terminal
+await c.evaluate(`document.querySelector('.xterm-helper-textarea').focus()`);
+await c.send("Input.insertText", { text: "echo meow-%USERNAME%-ok" });
+await c.key("Enter", "Enter", 0, "\r");
+await c.waitFor(`/meow-.+-ok/.test(${termText()}.split('\\n').filter(l => !l.includes('echo')).join('\\n'))`, 10000, "output echo");
+await c.screenshot(`${SHOTS}/04-terminal.png`);
+ok("perintah dieksekusi di remote, output tampil di xterm");
+
+// 5. known host tersimpan di vault
+await openView("Known hosts");
+await c.waitFor(`document.body.innerText.includes('127.0.0.1:2222') && document.body.innerText.includes(${JSON.stringify(fp)})`, 5000, "known host");
+ok("known host 127.0.0.1:2222 tersimpan dengan fingerprint yang sama");
+
+// 6. split pane + terminal lokal di pane baru
+await openView("Host");
+await c.key("d", "KeyD", 2 | 8); // Ctrl+Shift+D
+await c.waitFor(`document.querySelectorAll('[data-testid=term-pane]').length === 2`, 5000, "split");
+await c.waitFor(`document.querySelectorAll('.tab.active').length === 1 && document.querySelector('.tab.active .tab-title').textContent.includes('(2)')`, 15000, "tab (2)");
+await sleep(1500);
+ok("split kanan: 2 pane dalam 1 tab");
+
+await c.clickText(".local-btn", "Terminal lokal");
+await c.waitFor(`document.querySelectorAll('.tab').length === 2`, 5000, "tab lokal");
+await c.waitFor(`document.querySelector('.tab.active .dot-ok')`, 15000, "lokal ready");
+await sleep(1500);
+await c.evaluate(`[...document.querySelectorAll('.tab-body')].find(b => b.style.display !== 'none').querySelector('.xterm-helper-textarea').focus()`);
+await c.send("Input.insertText", { text: "echo local-%COMPUTERNAME%-x" });
+await c.key("Enter", "Enter", 0, "\r");
+await c.waitFor(`(() => { const b = [...document.querySelectorAll('.tab-body')].find(b => b.style.display !== 'none'); return /local-.+-x/.test(b.querySelector('.xterm-rows').innerText.split('\\n').filter(l => !l.includes('echo')).join('\\n')) })()`, 15000, "output lokal");
+await c.screenshot(`${SHOTS}/05-local.png`);
+ok("terminal lokal (ConPTY) berjalan di tab baru");
+
+// 7. lock -> unlock -> sesi tetap hidup
+await c.key("l", "KeyL", 2); // Ctrl+L
+await c.waitFor(`document.body.innerText.includes('Vault terkunci')`, 5000, "layar kunci");
+ok("vault terkunci (Ctrl+L)");
+await c.type(".card input[type=password]", "password-salah-sekali");
+await c.clickText("button", "Buka vault");
+await c.waitFor(`document.querySelector('.error')?.textContent.includes('Password salah')`, 10000, "password salah");
+ok("password salah ditolak + throttle");
+await sleep(1200);
+await c.type(".card input[type=password]", PW);
+await c.clickText("button", "Buka vault");
+await c.waitFor(`!!document.querySelector('.app')`, 10000, "unlock");
+await c.waitFor(`document.querySelectorAll('.tab').length === 2`, 3000, "tab masih ada setelah unlock");
+ok("unlock berhasil; tab & sesi tetap ada");
+
+// 8. connect ulang: host key dikenal -> tanpa dialog
+await openView("Host");
+await c.waitFor(`document.querySelectorAll('[data-testid=host-row]').length === 1`, 5000, "host list");
+await c.evaluate(`document.querySelector('[data-testid=host-row] button[title=Hubungkan]').click()`);
+await c.waitFor(`document.querySelectorAll('.tab').length === 3`, 5000);
+await c.waitFor(`document.querySelector('.tab.active .dot-ok')`, 15000, "ready tanpa prompt");
+const hadPrompt = await c.evaluate(`!!document.querySelector('[data-testid=fp]')`);
+if (hadPrompt) throw new Error("dialog host key muncul lagi padahal sudah dikenal");
+ok("koneksi kedua langsung tanpa prompt host key (known_hosts dari vault)");
+
+// 9. command palette
+await c.key("k", "KeyK", 2);
+await c.waitFor(`!!document.querySelector('.palette-input')`, 3000, "palette");
+await c.send("Input.insertText", { text: "known" });
+await c.key("Enter", "Enter", 0, "\r");
+await c.waitFor(`document.querySelector('.panel-head h2')?.textContent === 'Known hosts'`, 3000, "palette run");
+ok("command palette (Ctrl+K) menjalankan perintah");
+
+await c.screenshot(`${SHOTS}/06-final.png`);
+log(`SEMUA ${step} LANGKAH LULUS`);
+c.close();
+process.exit(0);

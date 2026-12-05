@@ -1,0 +1,9 @@
+/target
+node_modules/
+dist/
+termeow/src-tauri/target
+termeow/src-tauri/gen/
+termeow/src-tauri/binaries/
+*.log
+*.tsbuildinfo
+dev_sshd_host_key

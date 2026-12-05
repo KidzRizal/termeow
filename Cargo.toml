@@ -1,0 +1,57 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/termeow-proto",
+    "crates/termeow-crypto",
+    "crates/termeow-vault",
+    "crates/termeow-core",
+    "termeow/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/KidzRizal/termeow"
+rust-version = "1.85"
+publish = false
+
+[workspace.dependencies]
+termeow-proto = { path = "crates/termeow-proto" }
+termeow-crypto = { path = "crates/termeow-crypto" }
+termeow-vault = { path = "crates/termeow-vault" }
+termeow-core = { path = "crates/termeow-core" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_bytes = "0.11"
+rmp-serde = "1.3"
+ciborium = "0.2"
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "io-util", "io-std", "time", "net", "process"] }
+uuid = { version = "1", features = ["v7", "serde"] }
+rand = "0.8"
+zeroize = { version = "1.8", features = ["derive"] }
+chacha20poly1305 = "0.10"
+argon2 = "0.5"
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = "0.10"
+base64 = "0.22"
+hex = "0.4"
+bip39 = "2"
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
+portable-pty = "0.9"
+directories = "6"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2

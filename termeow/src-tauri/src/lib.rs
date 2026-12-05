@@ -1,0 +1,69 @@
+//! App host Termeow (Tauri 2).
+//!
+//! - UI (WebView) hanya memanggil command bertipe di sini; tidak ada akses fs/net/process.
+//! - Rahasia TIDAK pernah dikirim ke WebView (lihat `dto.rs`).
+//! - Sesi dijalankan oleh `termeow-core`: sidecar (desktop) atau in-process (fallback).
+
+mod commands;
+mod dto;
+mod error;
+mod supervisor;
+
+use std::sync::Arc;
+use tauri::Manager;
+
+pub use error::{AppError, AppResult};
+
+pub fn run() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("TERMEOW_LOG").unwrap_or_else(|_| "info".into()))
+        .try_init();
+
+    tauri::Builder::default()
+        .setup(|app| {
+            let data_dir = commands::data_dir(app.handle())?;
+            let state = Arc::new(commands::AppState::new(data_dir));
+            app.manage(state.clone());
+            supervisor::start(app.handle().clone(), state.clone());
+            commands::start_autolock(app.handle().clone(), state);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::app_info,
+            commands::vault_status,
+            commands::vault_create,
+            commands::vault_confirm_recovery,
+            commands::vault_unlock,
+            commands::vault_unlock_recovery,
+            commands::vault_lock,
+            commands::vault_touch,
+            commands::vault_change_password,
+            commands::vault_regenerate_recovery,
+            commands::list_all,
+            commands::save_host,
+            commands::delete_host,
+            commands::save_group,
+            commands::delete_group,
+            commands::save_tag,
+            commands::delete_tag,
+            commands::save_identity,
+            commands::delete_identity,
+            commands::generate_key,
+            commands::import_key,
+            commands::delete_key,
+            commands::public_key,
+            commands::delete_known_host,
+            commands::get_settings,
+            commands::save_settings,
+            commands::session_open_host,
+            commands::session_open_local,
+            commands::session_quick_connect,
+            commands::session_write,
+            commands::session_resize,
+            commands::session_close,
+            commands::prompt_answer,
+            commands::secret_reveal,
+        ])
+        .run(tauri::generate_context!())
+        .expect("gagal menjalankan Termeow");
+}

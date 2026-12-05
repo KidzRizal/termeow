@@ -1,0 +1,15 @@
+[package]
+name = "termeow-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Termeow internal host<->core protocol: typed messages + Transport"
+
+[dependencies]
+serde.workspace = true
+serde_bytes.workspace = true
+rmp-serde.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true

@@ -1,0 +1,23 @@
+[package]
+name = "termeow-vault"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Termeow vault: key slots + SQLCipher store + per-field envelopes"
+
+[dependencies]
+termeow-crypto.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ciborium.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+rand.workspace = true
+hex.workspace = true
+
+
+
+[dev-dependencies]
