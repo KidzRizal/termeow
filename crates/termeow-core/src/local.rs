@@ -195,6 +195,7 @@ pub(crate) async fn run_session(
                 Some(SessionInput::Exec { req_id, .. }) => {
                     ctx.emit(Event::ExecResult { session_id: sid, req_id, exit_code: None, stdout: vec![], stderr: b"exec tidak didukung untuk terminal lokal".to_vec() });
                 }
+                Some(SessionInput::Sftp { .. }) => {}
                 Some(SessionInput::Close) | None => {
                     let _ = killer.kill();
                     writer.lock().unwrap().take();

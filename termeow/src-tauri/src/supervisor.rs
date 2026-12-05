@@ -176,6 +176,12 @@ fn handle_event(app: &AppHandle, state: &Arc<AppState>, ev: Event) {
             None
         }
         Event::PtyOutput { .. } => None,
+        // Diteruskan ke UI pada integrasi SFTP/port forwarding.
+        Event::SftpResult { .. }
+        | Event::TransferProgress { .. }
+        | Event::TransferDone { .. }
+        | Event::ForwardListening { .. }
+        | Event::ForwardConnections { .. } => None,
     };
     if let Some(u) = ui {
         let _ = app.emit("session-event", u);

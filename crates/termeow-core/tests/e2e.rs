@@ -2,6 +2,9 @@
 //! Menguji host key unknown/accept/changed, auth password, keyboard-interactive,
 //! shell echo, resize, exec, auth gagal, dan terminal lokal.
 
+#[path = "support/fs_sftp.rs"]
+mod fs_sftp;
+
 use russh::keys::{Algorithm, HashAlg, PrivateKey};
 use russh::server::{self, Auth, Msg, Session};
 use russh::{Channel, ChannelId, MethodKind, MethodSet};
@@ -9,17 +12,118 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::Duration;
 use termeow_proto::*;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 const USER: &str = "meow";
 const PASS: &str = "purr-purr-123";
 const OTP: &str = "424242";
 
-#[derive(Clone)]
-struct Srv;
+/// Folder root SFTP server uji (set per test; default: temp dir proses).
+static SFTP_ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+fn sftp_root() -> std::path::PathBuf {
+    SFTP_ROOT
+        .get_or_init(|| {
+            let d = std::env::temp_dir().join(format!("termeow-e2e-sftp-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        })
+        .clone()
+}
+
+#[derive(Clone, Default)]
+struct Srv {
+    channels: Arc<std::sync::Mutex<std::collections::HashMap<ChannelId, Channel<Msg>>>>,
+    env: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    /// hanya channel shell yang di-echo; channel sftp/direct-tcpip berupa stream
+    shells: Arc<std::sync::Mutex<std::collections::HashSet<ChannelId>>>,
+}
 
 impl server::Handler for Srv {
     type Error = russh::Error;
+
+    async fn env_request(
+        &mut self,
+        channel: ChannelId,
+        k: &str,
+        v: &str,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.env.lock().unwrap().push((k.into(), v.into()));
+        session.channel_success(channel)?;
+        Ok(())
+    }
+
+    async fn subsystem_request(
+        &mut self,
+        channel: ChannelId,
+        name: &str,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let ch = self.channels.lock().unwrap().remove(&channel);
+        match (name, ch) {
+            ("sftp", Some(ch)) => {
+                session.channel_success(channel)?;
+                let fs = fs_sftp::FsSftp::new(sftp_root(), Default::default());
+                tokio::spawn(russh_sftp::server::run(ch.into_stream(), fs));
+            }
+            _ => session.channel_failure(channel)?,
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host: &str,
+        port: u32,
+        _oa: &str,
+        _op: u32,
+        reply: server::ChannelOpenHandle,
+        _s: &mut Session,
+    ) -> Result<(), Self::Error> {
+        match tokio::net::TcpStream::connect((host, port as u16)).await {
+            Ok(mut sock) => {
+                reply.accept().await;
+                tokio::spawn(async move {
+                    let mut st = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut st, &mut sock).await;
+                });
+            }
+            Err(_) => reply.reject(russh::ChannelOpenFailure::ConnectFailed).await,
+        }
+        Ok(())
+    }
+
+    async fn tcpip_forward(
+        &mut self,
+        address: &str,
+        port: &mut u32,
+        session: &mut Session,
+    ) -> Result<bool, Self::Error> {
+        let l = TcpListener::bind((address, *port as u16)).await?;
+        let bound = l.local_addr()?.port() as u32;
+        *port = bound;
+        let h = session.handle();
+        let addr = address.to_string();
+        tokio::spawn(async move {
+            while let Ok((mut sock, peer)) = l.accept().await {
+                let h = h.clone();
+                let addr = addr.clone();
+                tokio::spawn(async move {
+                    if let Ok(ch) =
+                        h.channel_open_forwarded_tcpip(addr, bound, peer.ip().to_string(), peer.port() as u32).await
+                    {
+                        let mut st = ch.into_stream();
+                        let _ = tokio::io::copy_bidirectional(&mut st, &mut sock).await;
+                    }
+                });
+            }
+        });
+        Ok(true)
+    }
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         if user == USER && password == PASS {
@@ -60,10 +164,11 @@ impl server::Handler for Srv {
 
     async fn channel_open_session(
         &mut self,
-        _channel: Channel<Msg>,
+        channel: Channel<Msg>,
         reply: server::ChannelOpenHandle,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.channels.lock().unwrap().insert(channel.id(), channel);
         reply.accept().await;
         Ok(())
     }
@@ -86,6 +191,11 @@ impl server::Handler for Srv {
 
     async fn shell_request(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
+        self.shells.lock().unwrap().insert(channel);
+        let env: Vec<String> = self.env.lock().unwrap().iter().map(|(k, v)| format!("{k}={v}")).collect();
+        if !env.is_empty() {
+            let _ = session.data(channel, format!("ENV {}\r\n", env.join(" ")).into_bytes());
+        }
         let _ = session.data(channel, &b"meow$ "[..]);
         Ok(())
     }
@@ -118,6 +228,9 @@ impl server::Handler for Srv {
     }
 
     async fn data(&mut self, channel: ChannelId, data: &[u8], session: &mut Session) -> Result<(), Self::Error> {
+        if !self.shells.lock().unwrap().contains(&channel) {
+            return Ok(());
+        }
         if data == b"exit\r" {
             session.exit_status_request(channel, 0)?;
             session.eof(channel)?;
@@ -145,7 +258,7 @@ async fn start_server(key: PrivateKey) -> (u16, String) {
             let Ok((sock, _)) = listener.accept().await else { break };
             let cfg = config.clone();
             tokio::spawn(async move {
-                if let Ok(s) = server::run_stream(cfg, sock, Srv).await {
+                if let Ok(s) = server::run_stream(cfg, sock, Srv::default()).await {
                     let _ = s.await;
                 }
             });
@@ -191,6 +304,8 @@ fn target(port: u16, user: &str, auth: Vec<Auth2>, known: Vec<KnownHostEntry>) -
         known_keys: known,
         keepalive_secs: Some(30),
         connect_timeout_secs: 5,
+        env: vec![],
+        jump: vec![],
     })
 }
 struct Auth2(termeow_proto::Auth);
@@ -406,6 +521,8 @@ async fn ssh_connection_errors() {
         known_keys: vec![],
         keepalive_secs: None,
         connect_timeout_secs: 5,
+        env: vec![],
+        jump: vec![],
     });
     c.send(Command::SessionOpen { session_id: 2, target: t, size: size() });
     let ev = c.until(|e| matches!(e, Event::SessionError { session_id: 2, .. }), &mut seen).await;
@@ -457,4 +574,338 @@ async fn ssh_connection_drop_reports_lost() {
     c.send(Command::SessionClose { session_id: 2 });
     let ev = c.until(|e| matches!(e, Event::SessionExit { session_id: 2, .. }), &mut seen).await;
     assert!(matches!(ev, Event::SessionExit { lost: false, .. }), "{ev:?}");
+}
+
+fn ssh(port: u16, fp: &str) -> SshTarget {
+    let Target::Ssh(t) = target(
+        port,
+        USER,
+        vec![pw(PASS)],
+        vec![KnownHostEntry { key_type: "ssh-ed25519".into(), fingerprint_sha256: fp.into() }],
+    ) else {
+        unreachable!()
+    };
+    t
+}
+
+impl Client {
+    async fn sftp(&mut self, sid: SessionId, req_id: u64, op: SftpOp) -> SftpReply {
+        self.send(Command::Sftp { session_id: sid, req_id, op });
+        let mut seen = vec![];
+        let ev = self.until(|e| matches!(e, Event::SftpResult { req_id: r, .. } if *r == req_id), &mut seen).await;
+        let Event::SftpResult { reply, .. } = ev else { unreachable!() };
+        reply
+    }
+}
+
+fn names(r: &SftpReply) -> Vec<(String, FileKind)> {
+    let SftpReply::Entries { entries, .. } = r else { panic!("bukan entries: {r:?}") };
+    entries.iter().map(|e| (e.name.clone(), e.kind)).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sftp_browse_ops_and_recursive_transfer() {
+    let (port, fp) = start_server(host_key()).await;
+    let root = sftp_root();
+    let mut c = Client::new();
+    c.send(Command::SessionOpen { session_id: 1, target: Target::Sftp(ssh(port, &fp)), size: size() });
+    let mut seen = vec![];
+    c.until(|e| matches!(e, Event::SessionReady { session_id: 1, .. }), &mut seen).await;
+
+    assert_eq!(c.sftp(1, 1, SftpOp::Realpath { path: ".".into() }).await, SftpReply::Path { path: "/".into() });
+    assert_eq!(c.sftp(1, 2, SftpOp::Mkdir { path: "/proj".into() }).await, SftpReply::Done);
+
+    // upload direktori lokal rekursif (termasuk subfolder dan file 3 MiB)
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("site");
+    std::fs::create_dir_all(src.join("css")).unwrap();
+    std::fs::write(src.join("index.html"), b"<h1>meow</h1>").unwrap();
+    std::fs::write(src.join("css").join("a.css"), b"body{}").unwrap();
+    let big: Vec<u8> = (0..3 * 1024 * 1024).map(|i| (i * 31 % 251) as u8).collect();
+    std::fs::write(src.join("big.bin"), &big).unwrap();
+    c.send(Command::Sftp {
+        session_id: 1,
+        req_id: 3,
+        op: SftpOp::Upload { transfer_id: 77, local: src.display().to_string(), remote: "/proj/site".into() },
+    });
+    let mut progress = 0;
+    let done = c
+        .until(
+            |e| {
+                if let Event::TransferProgress { transfer_id: 77, done, total, .. } = e {
+                    assert!(done <= total);
+                    assert_eq!(*total, big.len() as u64 + 13 + 6);
+                    progress += 1;
+                }
+                matches!(e, Event::TransferDone { transfer_id: 77, .. })
+            },
+            &mut seen,
+        )
+        .await;
+    assert_eq!(done, Event::TransferDone { transfer_id: 77, error: None, cancelled: false });
+    assert!(progress >= 1);
+    assert_eq!(std::fs::read(root.join("proj/site/big.bin")).unwrap(), big);
+    assert_eq!(std::fs::read(root.join("proj/site/css/a.css")).unwrap(), b"body{}");
+
+    // listing: direktori dulu, lalu nama
+    let l = c.sftp(1, 4, SftpOp::List { path: "/proj/site".into() }).await;
+    assert_eq!(
+        names(&l),
+        vec![("css".into(), FileKind::Dir), ("big.bin".into(), FileKind::File), ("index.html".into(), FileKind::File)]
+    );
+
+    // rename, chmod, symlink
+    assert_eq!(
+        c.sftp(1, 5, SftpOp::Rename { from: "/proj/site/index.html".into(), to: "/proj/site/home.html".into() }).await,
+        SftpReply::Done
+    );
+    assert_eq!(c.sftp(1, 6, SftpOp::Chmod { path: "/proj/site/home.html".into(), mode: 0o600 }).await, SftpReply::Done);
+    let SftpReply::Entry { entry } = c.sftp(1, 7, SftpOp::Stat { path: "/proj/site/home.html".into() }).await else {
+        panic!()
+    };
+    assert_eq!(entry.mode, Some(0o600));
+    assert_eq!(
+        c.sftp(1, 8, SftpOp::Symlink { target: "home.html".into(), link: "/proj/site/index".into() }).await,
+        SftpReply::Done
+    );
+    let l = c.sftp(1, 9, SftpOp::List { path: "/proj/site".into() }).await;
+    let SftpReply::Entries { entries, .. } = &l else { panic!() };
+    let link = entries.iter().find(|e| e.name == "index").unwrap();
+    assert_eq!((link.kind, link.link_target.as_deref()), (FileKind::Symlink, Some("home.html")));
+
+    // download rekursif ke folder lokal
+    let dl = tmp.path().join("dl");
+    c.send(Command::Sftp {
+        session_id: 1,
+        req_id: 10,
+        op: SftpOp::Download { transfer_id: 78, remote: "/proj/site".into(), local: dl.display().to_string() },
+    });
+    let done = c.until(|e| matches!(e, Event::TransferDone { transfer_id: 78, .. }), &mut seen).await;
+    assert_eq!(done, Event::TransferDone { transfer_id: 78, error: None, cancelled: false });
+    assert_eq!(std::fs::read(dl.join("big.bin")).unwrap(), big);
+    assert_eq!(std::fs::read(dl.join("css").join("a.css")).unwrap(), b"body{}");
+    assert!(dl.join("home.html").exists());
+    assert!(!dl.join("index").exists(), "symlink remote tidak diikuti saat download");
+    assert!(std::fs::read_dir(&dl).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".part")));
+
+    // error jelas untuk path yang tidak ada
+    let r = c.sftp(1, 11, SftpOp::List { path: "/nope".into() }).await;
+    assert!(matches!(r, SftpReply::Error { code: Some(2), .. }), "{r:?}");
+
+    // hapus rekursif (dengan symlink di dalamnya)
+    assert_eq!(c.sftp(1, 12, SftpOp::Remove { path: "/proj".into(), recursive: true }).await, SftpReply::Done);
+    assert!(!root.join("proj").exists());
+
+    c.send(Command::SessionClose { session_id: 1 });
+    let ev = c.until(|e| matches!(e, Event::SessionExit { session_id: 1, .. }), &mut seen).await;
+    assert!(matches!(ev, Event::SessionExit { lost: false, .. }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sftp_transfer_cancel_cleans_partial_file() {
+    let (port, fp) = start_server(host_key()).await;
+    let root = sftp_root();
+    std::fs::create_dir_all(root.join("c")).unwrap();
+    let big: Vec<u8> = vec![7u8; 40 * 1024 * 1024];
+    std::fs::write(root.join("c/huge.bin"), &big).unwrap();
+    let mut c = Client::new();
+    c.send(Command::SessionOpen { session_id: 2, target: Target::Sftp(ssh(port, &fp)), size: size() });
+    let mut seen = vec![];
+    c.until(|e| matches!(e, Event::SessionReady { session_id: 2, .. }), &mut seen).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let dst = tmp.path().join("huge.bin");
+    c.send(Command::Sftp {
+        session_id: 2,
+        req_id: 1,
+        op: SftpOp::Download { transfer_id: 90, remote: "/c/huge.bin".into(), local: dst.display().to_string() },
+    });
+    // tunggu progress pertama yang > 0 lalu batalkan
+    c.until(|e| matches!(e, Event::TransferProgress { transfer_id: 90, done, .. } if *done > 0), &mut seen).await;
+    // listing tetap dilayani selama transfer berjalan (UI tidak tertahan)
+    let l = c.sftp(2, 2, SftpOp::List { path: "/c".into() }).await;
+    assert_eq!(names(&l), vec![("huge.bin".into(), FileKind::File)]);
+    c.send(Command::TransferCancel { transfer_id: 90 });
+    let done = c.until(|e| matches!(e, Event::TransferDone { transfer_id: 90, .. }), &mut seen).await;
+    assert_eq!(done, Event::TransferDone { transfer_id: 90, error: None, cancelled: true });
+    assert!(!dst.exists());
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0, "file .part harus dihapus");
+}
+
+/// Server TCP echo lokal, mengembalikan port.
+async fn echo_server() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let p = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let mut b = [0u8; 1024];
+                while let Ok(n) = s.read(&mut b).await {
+                    if n == 0 || s.write_all(&b[..n]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    p
+}
+
+async fn roundtrip(mut s: tokio::net::TcpStream, msg: &[u8]) -> Vec<u8> {
+    s.write_all(msg).await.unwrap();
+    let mut b = vec![0u8; msg.len()];
+    tokio::time::timeout(Duration::from_secs(5), s.read_exact(&mut b)).await.unwrap().unwrap();
+    b
+}
+
+async fn listening(c: &mut Client, sid: SessionId) -> u16 {
+    let mut seen = vec![];
+    let ev =
+        c.until(|e| matches!(e, Event::ForwardListening { session_id, .. } if *session_id == sid), &mut seen).await;
+    let Event::ForwardListening { bound_port, .. } = ev else { unreachable!() };
+    bound_port
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn port_forward_local_remote_dynamic() {
+    let (port, fp) = start_server(host_key()).await;
+    let echo = echo_server().await;
+    let mut c = Client::new();
+
+    // -L 127.0.0.1:0 -> 127.0.0.1:echo
+    let rule = ForwardRule {
+        kind: ForwardKind::Local,
+        bind_host: "127.0.0.1".into(),
+        bind_port: 0,
+        dest_host: "127.0.0.1".into(),
+        dest_port: echo,
+    };
+    c.send(Command::SessionOpen { session_id: 1, target: Target::Forward { ssh: ssh(port, &fp), rule }, size: size() });
+    let lp = listening(&mut c, 1).await;
+    assert_ne!(lp, 0);
+    let s = tokio::net::TcpStream::connect(("127.0.0.1", lp)).await.unwrap();
+    assert_eq!(roundtrip(s, b"halo-local").await, b"halo-local");
+
+    // -R 127.0.0.1:0 (di server) -> 127.0.0.1:echo (lokal)
+    let rule = ForwardRule {
+        kind: ForwardKind::Remote,
+        bind_host: "127.0.0.1".into(),
+        bind_port: 0,
+        dest_host: "127.0.0.1".into(),
+        dest_port: echo,
+    };
+    c.send(Command::SessionOpen { session_id: 2, target: Target::Forward { ssh: ssh(port, &fp), rule }, size: size() });
+    let rp = listening(&mut c, 2).await;
+    assert_ne!(rp, 0);
+    let s = tokio::net::TcpStream::connect(("127.0.0.1", rp)).await.unwrap();
+    assert_eq!(roundtrip(s, b"halo-remote").await, b"halo-remote");
+
+    // -D SOCKS5
+    let rule = ForwardRule {
+        kind: ForwardKind::Dynamic,
+        bind_host: "127.0.0.1".into(),
+        bind_port: 0,
+        dest_host: String::new(),
+        dest_port: 0,
+    };
+    c.send(Command::SessionOpen { session_id: 3, target: Target::Forward { ssh: ssh(port, &fp), rule }, size: size() });
+    let dp = listening(&mut c, 3).await;
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", dp)).await.unwrap();
+    s.write_all(&[5, 1, 0]).await.unwrap();
+    let mut r = [0u8; 2];
+    s.read_exact(&mut r).await.unwrap();
+    assert_eq!(r, [5, 0]);
+    let mut req = vec![5, 1, 0, 3, 9];
+    req.extend_from_slice(b"localhost");
+    req.extend_from_slice(&echo.to_be_bytes());
+    s.write_all(&req).await.unwrap();
+    let mut rep = [0u8; 10];
+    s.read_exact(&mut rep).await.unwrap();
+    assert_eq!(rep[1], 0, "SOCKS reply sukses");
+    assert_eq!(roundtrip(s, b"halo-socks").await, b"halo-socks");
+
+    // stop -> listener lokal ditutup
+    c.send(Command::SessionClose { session_id: 1 });
+    let mut seen = vec![];
+    c.until(|e| matches!(e, Event::SessionExit { session_id: 1, lost: false, .. }), &mut seen).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(tokio::net::TcpStream::connect(("127.0.0.1", lp)).await.is_err(), "port harus dilepas setelah stop");
+
+    // port sudah dipakai -> error jelas
+    let busy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bp = busy.local_addr().unwrap().port();
+    let rule = ForwardRule {
+        kind: ForwardKind::Local,
+        bind_host: "127.0.0.1".into(),
+        bind_port: bp,
+        dest_host: "127.0.0.1".into(),
+        dest_port: echo,
+    };
+    c.send(Command::SessionOpen { session_id: 4, target: Target::Forward { ssh: ssh(port, &fp), rule }, size: size() });
+    let ev = c.until(|e| matches!(e, Event::SessionError { session_id: 4, .. }), &mut seen).await;
+    let Event::SessionError { message, .. } = ev else { unreachable!() };
+    assert!(message.contains("Tidak bisa listen"), "{message}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn jump_host_chain_verifies_each_hop_and_env_is_sent() {
+    // bastion (kunci A) -> target (kunci B); target hanya dijangkau lewat bastion
+    let (bport, bfp) = start_server(host_key()).await;
+    let (tport, tfp) = start_server(host_key()).await;
+    let mut c = Client::new();
+    let mut t = ssh(tport, &tfp);
+    t.env = vec![("LANG".into(), "id_ID.UTF-8".into())];
+    t.jump = vec![ssh(bport, &bfp)];
+    c.send(Command::SessionOpen { session_id: 1, target: Target::Ssh(t.clone()), size: size() });
+    let mut seen = vec![];
+    c.until(|e| matches!(e, Event::SessionReady { session_id: 1, .. }), &mut seen).await;
+    c.output_contains(1, "ENV LANG=id_ID.UTF-8").await;
+    c.output_contains(1, "meow$ ").await;
+    assert!(!seen.iter().any(|e| matches!(e, Event::Prompt { .. })), "semua hop sudah dikenal: tanpa prompt");
+
+    // host key bastion belum dikenal -> prompt untuk hop bastion (bukan target)
+    let mut t2 = t.clone();
+    t2.jump[0].known_keys.clear();
+    c.send(Command::SessionOpen { session_id: 2, target: Target::Ssh(t2), size: size() });
+    let ev = c.until(|e| matches!(e, Event::Prompt { session_id: 2, .. }), &mut seen).await;
+    let Event::Prompt { prompt_id, prompt: Prompt::HostKey { port: p, fingerprint_sha256, .. }, .. } = ev else {
+        panic!()
+    };
+    assert_eq!((p, fingerprint_sha256.as_str()), (bport, bfp.as_str()));
+    c.send(Command::PromptAnswer { prompt_id, answer: PromptAnswer::AcceptOnce });
+    c.until(|e| matches!(e, Event::SessionReady { session_id: 2, .. }), &mut seen).await;
+
+    // host key target berubah -> diblokir walau bastion valid
+    let mut t3 = t.clone();
+    t3.known_keys = vec![KnownHostEntry { key_type: "ssh-ed25519".into(), fingerprint_sha256: "SHA256:lama".into() }];
+    c.send(Command::SessionOpen { session_id: 3, target: Target::Ssh(t3), size: size() });
+    let ev = c.until(|e| matches!(e, Event::Prompt { session_id: 3, .. }), &mut seen).await;
+    let Event::Prompt { prompt_id, prompt: Prompt::HostKey { port: p, status, .. }, .. } = ev else { panic!() };
+    assert_eq!((p, status), (tport, HostKeyStatus::Changed));
+    c.send(Command::PromptAnswer { prompt_id, answer: PromptAnswer::Cancel });
+    let ev = c.until(|e| matches!(e, Event::SessionError { session_id: 3, .. }), &mut seen).await;
+    assert!(matches!(ev, Event::SessionError { kind: ErrorKind::HostKeyChanged, .. }));
+
+    // lebih dari 5 hop ditolak
+    let mut t4 = t.clone();
+    t4.jump = vec![ssh(bport, &bfp); 6];
+    c.send(Command::SessionOpen { session_id: 4, target: Target::Ssh(t4), size: size() });
+    let ev = c.until(|e| matches!(e, Event::SessionError { session_id: 4, .. }), &mut seen).await;
+    let Event::SessionError { message, .. } = ev else { unreachable!() };
+    assert!(message.contains("maksimal 5"), "{message}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn exec_target_runs_single_command() {
+    let (port, fp) = start_server(host_key()).await;
+    let mut c = Client::new();
+    c.send(Command::SessionOpen {
+        session_id: 1,
+        target: Target::Exec { ssh: ssh(port, &fp), command: "echo hi".into() },
+        size: size(),
+    });
+    let mut seen = vec![];
+    let ev = c.until(|e| matches!(e, Event::ExecResult { session_id: 1, .. }), &mut seen).await;
+    let Event::ExecResult { exit_code, stdout, .. } = ev else { unreachable!() };
+    assert_eq!((exit_code, String::from_utf8_lossy(&stdout).to_string()), (Some(7), "ran:echo hi".to_string()));
+    c.until(|e| matches!(e, Event::SessionExit { session_id: 1, .. }), &mut seen).await;
 }

@@ -65,6 +65,111 @@ pub struct SshTarget {
     pub known_keys: Vec<KnownHostEntry>,
     pub keepalive_secs: Option<u32>,
     pub connect_timeout_secs: u32,
+    /// Variabel lingkungan untuk shell (CON-06); server bisa menolak (AcceptEnv).
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+    /// Jump host berurutan sebelum target (CON-08, maks 5). Host key setiap hop
+    /// diverifikasi terpisah dengan `known_keys` milik hop itu.
+    #[serde(default)]
+    pub jump: Vec<SshTarget>,
+}
+
+pub const MAX_JUMP_HOPS: usize = 5;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ForwardKind {
+    /// -L: listen lokal -> dest via server.
+    Local,
+    /// -R: listen di server -> dest lokal.
+    Remote,
+    /// -D: SOCKS5 lokal.
+    Dynamic,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForwardRule {
+    pub kind: ForwardKind,
+    pub bind_host: String,
+    pub bind_port: u16,
+    /// Diabaikan untuk Dynamic.
+    pub dest_host: String,
+    pub dest_port: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum SftpOp {
+    Realpath {
+        path: String,
+    },
+    List {
+        path: String,
+    },
+    Stat {
+        path: String,
+    },
+    Mkdir {
+        path: String,
+    },
+    /// Hapus file / symlink / direktori (rekursif bila `recursive`).
+    Remove {
+        path: String,
+        recursive: bool,
+    },
+    Rename {
+        from: String,
+        to: String,
+    },
+    Chmod {
+        path: String,
+        mode: u32,
+    },
+    Symlink {
+        target: String,
+        link: String,
+    },
+    /// Upload file atau direktori (rekursif). Progress lewat TransferProgress.
+    Upload {
+        transfer_id: u64,
+        local: String,
+        remote: String,
+    },
+    Download {
+        transfer_id: u64,
+        remote: String,
+        local: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: FileKind,
+    pub size: u64,
+    pub mode: Option<u32>,
+    pub mtime: Option<i64>,
+    pub link_target: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FileKind {
+    File,
+    Dir,
+    Symlink,
+    Other,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SftpReply {
+    Done,
+    Path { path: String },
+    Entries { path: String, entries: Vec<FileEntry> },
+    Entry { entry: FileEntry },
+    Error { message: String, code: Option<u32> },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -79,6 +184,18 @@ pub struct LocalTarget {
 pub enum Target {
     Ssh(SshTarget),
     Local(LocalTarget),
+    /// Koneksi SSH + subsystem sftp (tanpa PTY).
+    Sftp(SshTarget),
+    /// Koneksi SSH khusus port forwarding (PFW-01).
+    Forward {
+        ssh: SshTarget,
+        rule: ForwardRule,
+    },
+    /// Jalankan satu perintah lalu tutup (mis. install public key, KEY-03).
+    Exec {
+        ssh: SshTarget,
+        command: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -115,6 +232,14 @@ pub enum Command {
     },
     SessionClose {
         session_id: SessionId,
+    },
+    Sftp {
+        session_id: SessionId,
+        req_id: u64,
+        op: SftpOp,
+    },
+    TransferCancel {
+        transfer_id: u64,
     },
     Shutdown,
 }
@@ -239,6 +364,31 @@ pub enum Event {
         key_type: String,
         fingerprint_sha256: String,
         public_key: String,
+    },
+    SftpResult {
+        session_id: SessionId,
+        req_id: u64,
+        reply: SftpReply,
+    },
+    TransferProgress {
+        transfer_id: u64,
+        done: u64,
+        total: u64,
+        current: String,
+    },
+    TransferDone {
+        transfer_id: u64,
+        error: Option<String>,
+        cancelled: bool,
+    },
+    /// Port forward aktif; `bound_port` = port sebenarnya (bila bind_port 0).
+    ForwardListening {
+        session_id: SessionId,
+        bound_port: u16,
+    },
+    ForwardConnections {
+        session_id: SessionId,
+        active: u32,
     },
     SessionsCount {
         active: u32,

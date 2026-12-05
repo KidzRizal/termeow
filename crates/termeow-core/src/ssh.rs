@@ -25,13 +25,15 @@ struct HkState {
     banner: Option<String>,
 }
 
-struct Handler {
+pub(crate) struct Handler {
     ctx: Arc<Ctx>,
     sid: SessionId,
     host: String,
     port: u16,
     known: Vec<termeow_proto::KnownHostEntry>,
     state: Arc<Mutex<HkState>>,
+    /// Channel forwarded-tcpip dari server (remote port forwarding).
+    fwd_tx: mpsc::UnboundedSender<russh::Channel<client::Msg>>,
 }
 
 pub fn fingerprint(key: &russh::keys::PublicKey) -> String {
@@ -40,6 +42,25 @@ pub fn fingerprint(key: &russh::keys::PublicKey) -> String {
 
 impl client::Handler for Handler {
     type Error = russh::Error;
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _connected_address: &str,
+        _connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        // Hanya diterima bila sesi ini memang meminta tcpip_forward (penerima ada).
+        if self.fwd_tx.send(channel).is_ok() {
+            reply.accept().await;
+        } else {
+            reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+        }
+        Ok(())
+    }
 
     async fn auth_banner(&mut self, banner: &str, _s: &mut client::Session) -> Result<(), Self::Error> {
         self.state.lock().unwrap().banner = Some(banner.to_owned());
@@ -104,7 +125,7 @@ impl client::Handler for Handler {
     }
 }
 
-fn fail(ctx: &Ctx, sid: SessionId, kind: ErrorKind, message: impl Into<String>) {
+pub(crate) fn fail(ctx: &Ctx, sid: SessionId, kind: ErrorKind, message: impl Into<String>) {
     ctx.emit(Event::SessionError { session_id: sid, kind, message: message.into() });
 }
 
@@ -118,13 +139,64 @@ fn classify(e: &russh::Error) -> ErrorKind {
     }
 }
 
-pub(crate) async fn run_session(
-    ctx: Arc<Ctx>,
+pub(crate) type SshHandle = Handle<Handler>;
+
+/// Koneksi SSH yang sudah terautentikasi. `hops` menahan koneksi jump host
+/// tetap hidup selama sesi berjalan.
+pub(crate) struct Connected {
+    pub handle: Arc<SshHandle>,
+    pub banner: Option<String>,
+    pub forwarded: mpsc::UnboundedReceiver<russh::Channel<client::Msg>>,
+    #[allow(dead_code)]
+    hops: Vec<SshHandle>,
+}
+
+/// Jump host (CON-08) lalu target. Setiap hop: handshake + verifikasi host key
+/// dengan known_keys miliknya sendiri + autentikasi dengan kredensialnya sendiri.
+/// Saat gagal, `SessionError` sudah dikirim dan `None` dikembalikan.
+pub(crate) async fn connect(
+    ctx: &Arc<Ctx>,
     sid: SessionId,
-    t: SshTarget,
-    size: PtySize,
-    mut input: mpsc::UnboundedReceiver<SessionInput>,
-) {
+    t: &SshTarget,
+    input: &mut mpsc::UnboundedReceiver<SessionInput>,
+) -> Option<Connected> {
+    if t.jump.len() > termeow_proto::MAX_JUMP_HOPS {
+        fail(ctx, sid, ErrorKind::Other, format!("Jump host maksimal {} hop", termeow_proto::MAX_JUMP_HOPS));
+        return None;
+    }
+    let mut hops: Vec<SshHandle> = vec![];
+    let chain: Vec<&SshTarget> = t.jump.iter().chain(std::iter::once(t)).collect();
+    let n = chain.len();
+    for (idx, hop) in chain.into_iter().enumerate() {
+        let last = idx + 1 == n;
+        let res = if let Some(prev) = hops.last() {
+            let label = format!("{}:{}", hop.address, hop.port);
+            match prev.channel_open_direct_tcpip(hop.address.clone(), hop.port as u32, "127.0.0.1", 0).await {
+                Ok(ch) => handshake(ctx, sid, hop, ch.into_stream(), input).await,
+                Err(e) => {
+                    fail(ctx, sid, ErrorKind::Refused, format!("Jump host tidak bisa membuka koneksi ke {label}: {e}"));
+                    None
+                }
+            }
+        } else {
+            match tcp_connect(ctx, sid, hop).await {
+                Some(st) => handshake(ctx, sid, hop, st, input).await,
+                None => None,
+            }
+        };
+        let (h, banner, forwarded) = res?;
+        if last {
+            return Some(Connected { handle: Arc::new(h), banner, forwarded, hops });
+        }
+        if n > 1 {
+            ctx.log(Some(sid), LogLevel::Info, format!("jump host {} terhubung", hop.address));
+        }
+        hops.push(h);
+    }
+    unreachable!()
+}
+
+async fn tcp_connect(ctx: &Arc<Ctx>, sid: SessionId, t: &SshTarget) -> Option<tokio::net::TcpStream> {
     let timeout = Duration::from_secs(t.connect_timeout_secs.clamp(1, 120) as u64);
     let addr_label = format!("{}:{}", t.address, t.port);
 
@@ -132,11 +204,18 @@ pub(crate) async fn run_session(
     let addrs: Vec<_> = match tokio::time::timeout(timeout, tokio::net::lookup_host((t.address.as_str(), t.port))).await
     {
         Ok(Ok(a)) => a.collect(),
-        Ok(Err(_)) => return fail(&ctx, sid, ErrorKind::Dns, format!("Host tidak ditemukan: {}", t.address)),
-        Err(_) => return fail(&ctx, sid, ErrorKind::Timeout, format!("DNS timeout untuk {}", t.address)),
+        Ok(Err(_)) => {
+            fail(ctx, sid, ErrorKind::Dns, format!("Host tidak ditemukan: {}", t.address));
+            return None;
+        }
+        Err(_) => {
+            fail(ctx, sid, ErrorKind::Timeout, format!("DNS timeout untuk {}", t.address));
+            return None;
+        }
     };
     if addrs.is_empty() {
-        return fail(&ctx, sid, ErrorKind::Dns, format!("Host tidak ditemukan: {}", t.address));
+        fail(ctx, sid, ErrorKind::Dns, format!("Host tidak ditemukan: {}", t.address));
+        return None;
     }
 
     // 2) TCP (coba setiap alamat)
@@ -161,10 +240,23 @@ pub(crate) async fn run_session(
             std::io::ErrorKind::ConnectionRefused => (ErrorKind::Refused, format!("Koneksi ditolak oleh {addr_label}")),
             _ => (ErrorKind::Other, format!("Gagal terhubung ke {addr_label}: {e}")),
         };
-        return fail(&ctx, sid, kind, msg);
+        fail(ctx, sid, kind, msg);
+        return None;
     };
     let _ = stream.set_nodelay(true);
+    Some(stream)
+}
 
+async fn handshake<S>(
+    ctx: &Arc<Ctx>,
+    sid: SessionId,
+    t: &SshTarget,
+    stream: S,
+    input: &mut mpsc::UnboundedReceiver<SessionInput>,
+) -> Option<(SshHandle, Option<String>, mpsc::UnboundedReceiver<russh::Channel<client::Msg>>)>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     // 3) Handshake SSH + verifikasi host key
     let config = Arc::new(client::Config {
         keepalive_interval: t.keepalive_secs.filter(|s| *s > 0).map(|s| Duration::from_secs(s as u64)),
@@ -173,7 +265,9 @@ pub(crate) async fn run_session(
         ..Default::default()
     });
     let state = Arc::new(Mutex::new(HkState::default()));
+    let (fwd_tx, fwd_rx) = mpsc::unbounded_channel();
     let handler = Handler {
+        fwd_tx,
         ctx: ctx.clone(),
         sid,
         host: t.address.clone(),
@@ -193,7 +287,8 @@ pub(crate) async fn run_session(
                     } else {
                         "Host key tidak diterima. Koneksi dibatalkan."
                     };
-                    return fail(&ctx, sid, kind, msg);
+                    fail(ctx, sid, kind, msg);
+                    return None;
                 }
                 let kind = classify(&e);
                 let msg = match &e {
@@ -202,22 +297,47 @@ pub(crate) async fn run_session(
                     }
                     _ => format!("Handshake SSH gagal: {e}"),
                 };
-                return fail(&ctx, sid, kind, msg);
+                fail(ctx, sid, kind, msg);
+                return None;
             }
         },
-        _ = wait_close(&mut input) => {
-            return fail(&ctx, sid, ErrorKind::Cancelled, "Dibatalkan");
+        _ = wait_close(input) => {
+            fail(ctx, sid, ErrorKind::Cancelled, "Dibatalkan");
+            return None;
         }
     };
 
     // 4) Autentikasi
-    match authenticate(&ctx, sid, &mut handle, &t, &mut input).await {
-        Ok(()) => {}
-        Err((kind, msg)) => {
-            let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
-            return fail(&ctx, sid, kind, msg);
-        }
+    if let Err((kind, msg)) = authenticate(ctx, sid, &mut handle, t, input).await {
+        let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
+        fail(ctx, sid, kind, msg);
+        return None;
     }
+    let banner = state.lock().unwrap().banner.clone();
+    Some((handle, banner, fwd_rx))
+}
+
+/// Tunggu sebentar sampai task russh menandai koneksi tertutup.
+pub(crate) async fn connection_dropped(handle: &SshHandle) -> bool {
+    for _ in 0..20 {
+        if handle.is_closed() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    false
+}
+
+pub(crate) async fn run_session(
+    ctx: Arc<Ctx>,
+    sid: SessionId,
+    t: SshTarget,
+    size: PtySize,
+    mut input: mpsc::UnboundedReceiver<SessionInput>,
+) {
+    let Some(conn) = connect(&ctx, sid, &t, &mut input).await else { return };
+    let (handle, banner) = (conn.handle.clone(), conn.banner.clone());
+    drop(conn.forwarded); // sesi shell tidak menerima forwarded-tcpip
 
     // 5) PTY + shell
     let channel = match handle.channel_open_session().await {
@@ -227,16 +347,20 @@ pub(crate) async fn run_session(
     if let Err(e) = channel.request_pty(false, TERM, size.cols as u32, size.rows as u32, 0, 0, &[]).await {
         return fail(&ctx, sid, ErrorKind::Pty, format!("Gagal meminta PTY: {e}"));
     }
+    for (k, v) in &t.env {
+        // Server bisa menolak (AcceptEnv); bukan error fatal.
+        if channel.set_env(false, k.clone(), v.clone()).await.is_err() {
+            ctx.log(Some(sid), LogLevel::Warn, format!("set env {k} gagal"));
+        }
+    }
     if let Err(e) = channel.request_shell(true).await {
         return fail(&ctx, sid, ErrorKind::Other, format!("Gagal membuka shell: {e}"));
     }
-    let banner = state.lock().unwrap().banner.clone();
     ctx.emit(Event::SessionReady {
         session_id: sid,
         info: SessionInfo { server_banner: banner, kex: None, cipher: None },
     });
 
-    let handle = Arc::new(handle);
     let (mut rd, wr) = channel.split();
     let mut exit_code: Option<i32> = None;
     let mut closed_by_user = false;
@@ -271,6 +395,7 @@ pub(crate) async fn run_session(
                     let ctx2 = ctx.clone();
                     tokio::spawn(async move { exec(ctx2, sid, h, req_id, command).await });
                 }
+                Some(SessionInput::Sftp { .. }) => {}
                 Some(SessionInput::Close) | None => {
                     let _ = wr.eof().await;
                     closed_by_user = true;
@@ -284,21 +409,32 @@ pub(crate) async fn run_session(
     // Putus = bukan ditutup user, tidak ada exit-status, dan koneksi SSH ikut mati
     // (russh mengirim Close sintetis ke channel saat socket hilang). Beri waktu
     // singkat agar task sesi russh selesai menandai handle tertutup.
-    let mut lost = false;
-    if !closed_by_user && exit_code.is_none() {
-        for _ in 0..20 {
-            if handle.is_closed() {
-                lost = true;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
-    }
+    let lost = !closed_by_user && exit_code.is_none() && connection_dropped(&handle).await;
     let reason = if lost { "koneksi terputus".to_string() } else { reason };
     ctx.emit(Event::SessionExit { session_id: sid, status: exit_code, reason, lost });
 }
 
-async fn wait_close(input: &mut mpsc::UnboundedReceiver<SessionInput>) {
+/// Sesi satu perintah (KEY-03 install key, snippet ke banyak host): connect,
+/// exec, kirim ExecResult (req_id 0), lalu SessionExit.
+pub(crate) async fn run_exec(
+    ctx: Arc<Ctx>,
+    sid: SessionId,
+    t: SshTarget,
+    command: String,
+    mut input: mpsc::UnboundedReceiver<SessionInput>,
+) {
+    let Some(conn) = connect(&ctx, sid, &t, &mut input).await else { return };
+    drop(conn.forwarded);
+    ctx.emit(Event::SessionReady {
+        session_id: sid,
+        info: SessionInfo { server_banner: conn.banner.clone(), kex: None, cipher: None },
+    });
+    exec(ctx.clone(), sid, conn.handle.clone(), 0, command).await;
+    let _ = conn.handle.disconnect(Disconnect::ByApplication, "", "en").await;
+    ctx.emit(Event::SessionExit { session_id: sid, status: None, reason: "selesai".into(), lost: false });
+}
+
+pub(crate) async fn wait_close(input: &mut mpsc::UnboundedReceiver<SessionInput>) {
     loop {
         match input.recv().await {
             Some(SessionInput::Close) | None => return,
@@ -307,7 +443,7 @@ async fn wait_close(input: &mut mpsc::UnboundedReceiver<SessionInput>) {
     }
 }
 
-async fn exec(ctx: Arc<Ctx>, sid: SessionId, handle: Arc<Handle<Handler>>, req_id: u64, command: String) {
+async fn exec(ctx: Arc<Ctx>, sid: SessionId, handle: Arc<SshHandle>, req_id: u64, command: String) {
     let res = async {
         let mut ch = handle.channel_open_session().await?;
         ch.exec(true, command.into_bytes()).await?;

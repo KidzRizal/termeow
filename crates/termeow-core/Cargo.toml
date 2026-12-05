@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 termeow-proto.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 thiserror.workspace = true
@@ -25,5 +25,10 @@ base64.workspace = true
 sha2.workspace = true
 russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 portable-pty.workspace = true
+russh-sftp = "4"
 rand10 = { package = "rand", version = "0.10", features = ["thread_rng"] }
 
+
+[dev-dependencies]
+tempfile = "3"
+russh-sftp = "4"

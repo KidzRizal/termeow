@@ -9,11 +9,12 @@ pub(crate) struct Ctx {
     tx: mpsc::UnboundedSender<Event>,
     next_prompt: AtomicU64,
     pending: Mutex<HashMap<PromptId, (SessionId, oneshot::Sender<PromptAnswer>)>>,
+    cancelled: Mutex<std::collections::HashSet<u64>>,
 }
 
 impl Ctx {
     pub fn new(tx: mpsc::UnboundedSender<Event>) -> Self {
-        Self { tx, next_prompt: AtomicU64::new(1), pending: Mutex::new(HashMap::new()) }
+        Self { tx, next_prompt: AtomicU64::new(1), pending: Mutex::new(HashMap::new()), cancelled: Mutex::default() }
     }
 
     pub fn emit(&self, e: Event) {
@@ -37,6 +38,19 @@ impl Ctx {
         if let Some((_, s)) = self.pending.lock().unwrap().remove(&prompt_id) {
             let _ = s.send(answer);
         }
+    }
+
+    /// Tandai transfer dibatalkan (dicek berkala oleh loop transfer).
+    pub fn cancel_transfer(&self, id: u64) {
+        self.cancelled.lock().unwrap().insert(id);
+    }
+
+    pub fn is_cancelled(&self, id: u64) -> bool {
+        self.cancelled.lock().unwrap().contains(&id)
+    }
+
+    pub fn clear_transfer(&self, id: u64) {
+        self.cancelled.lock().unwrap().remove(&id);
     }
 
     pub fn cancel_prompts_for(&self, session_id: SessionId) {

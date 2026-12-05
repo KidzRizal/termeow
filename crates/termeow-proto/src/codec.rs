@@ -76,6 +76,8 @@ mod tests {
                     known_keys: vec![],
                     keepalive_secs: Some(30),
                     connect_timeout_secs: 15,
+                    env: vec![],
+                    jump: vec![],
                 }),
                 size: PtySize { cols: 80, rows: 24 },
             },

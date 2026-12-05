@@ -763,6 +763,8 @@ fn ssh_target(v: &Vault, r: &v::ResolvedHost) -> AppResult<proto::SshTarget> {
         known_keys,
         keepalive_secs: r.keepalive_secs.or(Some(30)),
         connect_timeout_secs: 15,
+        env: vec![],
+        jump: vec![],
     })
 }
 
@@ -862,6 +864,8 @@ pub fn session_quick_connect(state: S<'_>, spec: String, cols: u16, rows: u16) -
         known_keys,
         keepalive_secs: Some(30),
         connect_timeout_secs: 15,
+        env: vec![],
+        jump: vec![],
     };
     state.send(Command::SessionOpen { session_id: sid, target: proto::Target::Ssh(target), size: size(cols, rows) })?;
     Ok(OpenedSession { sid, title: format!("{user}@{host}") })

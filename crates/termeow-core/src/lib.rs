@@ -5,9 +5,14 @@
 //! - in-process (Android / fallback): [`run`] dengan [`termeow_proto::channel`]
 
 mod ctx;
+mod forward;
 pub mod keys;
 mod local;
+mod sftp;
 mod ssh;
+
+pub use forward::socks5_handshake;
+pub use sftp::{join_remote, safe_local_join};
 
 pub use local::default_shell;
 
@@ -23,6 +28,7 @@ pub(crate) enum SessionInput {
     Write(Vec<u8>),
     Resize(PtySize),
     Exec { req_id: u64, command: String },
+    Sftp { req_id: u64, op: termeow_proto::SftpOp },
     Close,
 }
 
@@ -51,6 +57,9 @@ pub async fn run(core: CoreSide) {
                             match target {
                                 Target::Ssh(t) => ssh::run_session(ctx2.clone(), session_id, t, size, irx).await,
                                 Target::Local(t) => local::run_session(ctx2.clone(), session_id, t, size, irx).await,
+                                Target::Sftp(t) => sftp::run_session(ctx2.clone(), session_id, t, irx).await,
+                                Target::Forward { ssh, rule } => forward::run_session(ctx2.clone(), session_id, ssh, rule, irx).await,
+                                Target::Exec { ssh, command } => ssh::run_exec(ctx2.clone(), session_id, ssh, command, irx).await,
                             }
                             let _ = done.send(session_id);
                         });
@@ -61,6 +70,8 @@ pub async fn run(core: CoreSide) {
                     Command::SessionExec { session_id, req_id, command } => {
                         send(&sessions, session_id, SessionInput::Exec { req_id, command })
                     }
+                    Command::Sftp { session_id, req_id, op } => send(&sessions, session_id, SessionInput::Sftp { req_id, op }),
+                    Command::TransferCancel { transfer_id } => ctx.cancel_transfer(transfer_id),
                     Command::PromptAnswer { prompt_id, answer } => ctx.answer(prompt_id, answer),
                     Command::SessionClose { session_id } => {
                         send(&sessions, session_id, SessionInput::Close);
