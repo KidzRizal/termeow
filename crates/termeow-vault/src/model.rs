@@ -156,6 +156,42 @@ pub struct Snippet {
 }
 entity!(Snippet, "snippet");
 
+impl Snippet {
+    /// Nama variabel `{{nama}}` unik sesuai urutan kemunculan.
+    pub fn variables(&self) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        let mut rest = self.script.as_str();
+        while let Some(i) = rest.find("{{") {
+            let after = &rest[i + 2..];
+            let Some(j) = after.find("}}") else { break };
+            let name = after[..j].trim();
+            if !name.is_empty()
+                && name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == '.')
+                && !out.iter().any(|n| n == name)
+            {
+                out.push(name.to_owned());
+            }
+            rest = &after[j + 2..];
+        }
+        out
+    }
+
+    /// Ganti `{{nama}}` dengan nilai. Variabel tanpa nilai = error (pratinjau dulu di UI).
+    pub fn render(&self, values: &[(String, String)]) -> crate::Result<String> {
+        let mut out = self.script.clone();
+        for name in self.variables() {
+            let v = values
+                .iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.as_str())
+                .ok_or_else(|| crate::VaultError::Invalid(format!("variabel {{{{{name}}}}} belum diisi")))?;
+            // juga bentuk dengan spasi di dalam kurung
+            out = out.replace(&format!("{{{{{name}}}}}"), v).replace(&format!("{{{{ {name} }}}}"), v);
+        }
+        Ok(out)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Tag {
     #[serde(default)]
@@ -203,6 +239,27 @@ pub struct KnownHost {
     pub added_at: i64,
 }
 entity!(KnownHost, "known_host");
+
+#[cfg(test)]
+mod snippet_tests {
+    use super::*;
+
+    #[test]
+    fn variables_and_render() {
+        let s = Snippet {
+            script: "ssh {{ user }}@{{host}} -p {{port}} && echo {{host}} {{bad name}} {{}}".into(),
+            ..Default::default()
+        };
+        assert_eq!(s.variables(), ["user", "host", "port"]);
+        let v = |a: &[(&str, &str)]| a.iter().map(|(k, x)| (k.to_string(), x.to_string())).collect::<Vec<_>>();
+        assert_eq!(
+            s.render(&v(&[("user", "root"), ("host", "h"), ("port", "22")])).unwrap(),
+            "ssh root@h -p 22 && echo h {{bad name}} {{}}"
+        );
+        assert!(s.render(&v(&[("user", "root")])).is_err());
+        assert_eq!(Snippet { script: "uptime".into(), ..Default::default() }.render(&[]).unwrap(), "uptime");
+    }
+}
 
 impl KnownHost {
     pub fn pattern(host: &str, port: u16) -> String {
