@@ -37,9 +37,9 @@ Legenda: **Selesai** = jalan + ada tes otomatis · **Parsial** = jalan, sebagian
 | PLT-07 | Settings | Selesai | Tersimpan terenkripsi di vault |
 | UPD-11 | Command palette | Selesai | Ctrl+K: host + perintah + koneksi cepat `user@host` |
 | UPD-19 | Bahasa Indonesia | Selesai | id (default) + en; tes kunci & placeholder identik |
-| PLT-01 | Auto update | Belum | Butuh kunci signing + endpoint rilis |
+| PLT-01 | Auto update | Selesai | tauri-plugin-updater; paket & versi ditandatangani Ed25519 (public key tertanam, `requireSignedVersion` menolak downgrade); unduh latar, banner restart/pasang saat keluar, tidak memaksa restart saat ada sesi; kanal stable/beta; `policy.json` (matikan/mirror); kunci di `%USERPROFILE%\.termeow-keys` (password DPAPI). Smoke `e2e-update.mjs`: signature rusak & versi palsu ditolak, 0.1.0 -> 0.1.1 terpasang & berjalan. Endpoint publik (`termeow-releases`) belum dibuat |
 | DST-01 | Paket Windows | Parsial | `build.bat` → NSIS + MSI (unsigned). Signing Authenticode/winget belum |
-| DST-02 | Paket Linux | Belum | Struktur siap (portable-pty/openpty, Secret Service belum) |
+| DST-02 | Paket Linux | Selesai (AppImage, deb) | Build di WSL Ubuntu 22.04 (`tools/linux/build.sh`), ditandatangani untuk updater; Secret Service (mode Standard) dengan timeout bila keyring terkunci; deteksi layar terkunci via logind/ScreenSaver; clipboard sensitif (penanda password manager). `cargo test --workspace` di Linux 104/104 (termasuk Secret Service nyata); deb terpasang + smoke headless (Xvfb) app/sidecar/jendela/Secret Service OK. rpm/Flatpak belum |
 
 ## User story & fitur M2 (beta desktop)
 
@@ -80,5 +80,5 @@ Legenda: **Selesai** = jalan + ada tes otomatis · **Parsial** = jalan, sebagian
 ## Langkah berikutnya yang direkomendasikan
 
 1. M2 lengkap (13/13 fitur). Sisa kecil: UI paket snippet.
-2. Paket: signing + updater (PLT-01), Linux AppImage/deb.
+2. Rilis publik: buat repo `KidzRizal/termeow-releases` + unggah artefak & `stable.json`; Authenticode (butuh sertifikat); rpm/Flatpak.
 3. M3: hardware key (KEY-04), agent forwarding, dll.

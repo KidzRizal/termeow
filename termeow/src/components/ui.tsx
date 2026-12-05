@@ -36,7 +36,7 @@ export function PasswordInput(props: React.ComponentProps<"input">) {
     <div className="pw-input">
       <input {...props} type={show ? "text" : "password"} autoComplete="off" spellCheck={false} />
       <button type="button" className="icon-btn" tabIndex={-1} aria-label={show ? "hide" : "show"} onClick={() => setShow(!show)}>
-        {show ? "🙈" : "👁"}
+        <Icon name={show ? "eye-off" : "eye"} />
       </button>
     </div>
   );
@@ -57,6 +57,9 @@ export function Icon({ name }: { name: string }) {
     hosts: <><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><circle cx="7" cy="7" r=".8" /><circle cx="7" cy="17" r=".8" /></>,
     keys: <><circle cx="8" cy="12" r="4" /><path d="M12 12h9M18 12v3M21 12v2" /></>,
     shield: <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />,
+    // mata (tampilkan/sembunyikan password): SVG, bukan emoji, agar tidak jadi kotak di Linux tanpa font emoji
+    eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
+    "eye-off": <><path d="M3 3l18 18" /><path d="M10.6 5.1A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7c1.9 0 3.6-.6 5-1.5" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></>,
     gear: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></>,
     terminal: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9l3 3-3 3M12 15h5" /></>,
     plus: <path d="M12 5v14M5 12h14" />,

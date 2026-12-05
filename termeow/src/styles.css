@@ -48,7 +48,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 input, select, textarea { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; width: 100%; outline: none; }
 input:focus, select:focus, textarea:focus { border-color: var(--focus); }
 textarea { resize: vertical; }
-input[type="checkbox"] { width: auto; accent-color: var(--accent); }
+input[type="checkbox"], input[type="radio"] { width: auto; flex: none; padding: 0; accent-color: var(--accent); }
 .check { display: flex; align-items: center; gap: 8px; margin-top: 10px; cursor: pointer; }
 .pw-input { position: relative; display: flex; }
 .pw-input input { padding-right: 34px; }
@@ -186,7 +186,7 @@ kbd { background: var(--bg-3); border: 1px solid var(--border); border-bottom-wi
 .mode-opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; cursor: pointer; }
 .mode-opt.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .mode-opt input { margin-top: 3px; }
-.mode-opt > span { display: flex; flex-direction: column; gap: 2px; }
+.mode-opt > span { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .recovery-body { display: flex; gap: 14px; align-items: flex-start; }
 .recovery-body .words { flex: 1; }
 .qr-box { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 14px; }
