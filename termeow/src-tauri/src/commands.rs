@@ -25,7 +25,7 @@ pub struct AppState {
     core_mode: Mutex<String>,
     sessions: Mutex<HashSet<SessionId>>,
     next_sid: AtomicU64,
-    store: Box<dyn SecretStore>,
+    store: Arc<dyn SecretStore>,
     store_ok: Mutex<Option<bool>>,
 }
 
@@ -42,9 +42,9 @@ impl AppState {
             sessions: Mutex::new(HashSet::new()),
             next_sid: AtomicU64::new(1),
             store: if std::env::var_os("TERMEOW_NO_SECRET_STORE").is_some() {
-                Box::new(v::secret_store::NoStore)
+                Arc::new(v::secret_store::NoStore)
             } else {
-                v::platform_store()
+                Arc::from(v::platform_store())
             },
             store_ok: Mutex::new(None),
         }
@@ -54,10 +54,16 @@ impl AppState {
     fn store_available(&self) -> bool {
         let mut g = self.store_ok.lock().unwrap();
         *g.get_or_insert_with(|| {
+            // probe singkat: keyring terkunci/tanpa prompter jangan menahan onboarding
             let k = format!("probe-{}", uuid::Uuid::now_v7());
-            let ok = self.store.set(&k, b"termeow").is_ok() && self.store.get(&k).ok().as_deref() == Some(b"termeow");
-            let _ = self.store.delete(&k);
-            ok
+            let store = self.store.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let ok = store.set(&k, b"termeow").is_ok() && store.get(&k).ok().as_deref() == Some(b"termeow");
+                let _ = store.delete(&k);
+                let _ = tx.send(ok);
+            });
+            rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or(false)
         })
     }
 

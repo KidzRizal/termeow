@@ -1,4 +1,5 @@
 //! Deteksi layar OS terkunci (US-07 AC3). Windows: WTSQuerySessionInformation.
+//! Linux: systemd-logind `LockedHint` sesi ini, fallback `org.freedesktop.ScreenSaver.GetActive`.
 
 /// Some(true) = terkunci, Some(false) = tidak, None = tidak diketahui.
 #[cfg(windows)]
@@ -31,7 +32,46 @@ pub fn is_session_locked() -> Option<bool> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn is_session_locked() -> Option<bool> {
+    use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
+    use dbus::blocking::Connection;
+    use std::time::Duration;
+    const T: Duration = Duration::from_millis(500);
+    // logind: sesi milik proses ini (XDG_SESSION_ID) atau "auto"
+    if let Ok(sys) = Connection::new_system() {
+        let login = sys.with_proxy("org.freedesktop.login1", "/org/freedesktop/login1", T);
+        let sid = std::env::var("XDG_SESSION_ID").unwrap_or_else(|_| "auto".into());
+        let path: Result<(dbus::Path<'static>,), _> =
+            login.method_call("org.freedesktop.login1.Manager", "GetSession", (sid,));
+        if let Ok((path,)) = path {
+            let s = sys.with_proxy("org.freedesktop.login1", path, T);
+            if let Ok(locked) = s.get::<bool>("org.freedesktop.login1.Session", "LockedHint") {
+                if locked {
+                    return Some(true);
+                }
+                // LockedHint=false belum tentu akurat (tidak semua DE mengisinya): cek screensaver juga
+                return Some(screensaver_active().unwrap_or(false));
+            }
+        }
+    }
+    screensaver_active()
+}
+
+#[cfg(target_os = "linux")]
+fn screensaver_active() -> Option<bool> {
+    use dbus::blocking::Connection;
+    let s = Connection::new_session().ok()?;
+    let p = s.with_proxy(
+        "org.freedesktop.ScreenSaver",
+        "/org/freedesktop/ScreenSaver",
+        std::time::Duration::from_millis(500),
+    );
+    let r: Result<(bool,), _> = p.method_call("org.freedesktop.ScreenSaver", "GetActive", ());
+    r.ok().map(|(a,)| a)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn is_session_locked() -> Option<bool> {
     None
 }

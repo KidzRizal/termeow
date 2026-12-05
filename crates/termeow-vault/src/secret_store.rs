@@ -68,6 +68,25 @@ impl OsStore {
     }
 }
 
+/// Jalankan operasi keyring dengan batas waktu. Di Linux, Secret Service bisa memunculkan
+/// prompt unlock (koleksi terkunci) yang menunggu tanpa batas; jangan sampai app ikut beku.
+#[cfg(any(windows, target_os = "linux"))]
+fn with_timeout<T: Send + 'static>(
+    limit: std::time::Duration,
+    f: impl FnOnce() -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, StoreError> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(limit)
+        .unwrap_or_else(|_| Err(StoreError::Unavailable("secret store tidak merespons (terkunci?)".into())))
+}
+
+/// Cukup lama untuk pengguna mengetik password keyring pada prompt OS.
+#[cfg(any(windows, target_os = "linux"))]
+const OP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[cfg(any(windows, target_os = "linux"))]
 impl SecretStore for OsStore {
     fn name(&self) -> &'static str {
@@ -78,21 +97,26 @@ impl SecretStore for OsStore {
         }
     }
     fn set(&self, key: &str, secret: &[u8]) -> Result<(), StoreError> {
-        Self::entry(key)?.set_secret(secret).map_err(|e| StoreError::Unavailable(e.to_string()))
+        let (key, secret) = (key.to_owned(), zeroize::Zeroizing::new(secret.to_vec()));
+        with_timeout(OP_TIMEOUT, move || {
+            Self::entry(&key)?.set_secret(&secret).map_err(|e| StoreError::Unavailable(e.to_string()))
+        })
     }
     fn get(&self, key: &str) -> Result<Vec<u8>, StoreError> {
-        match Self::entry(key)?.get_secret() {
+        let key = key.to_owned();
+        with_timeout(OP_TIMEOUT, move || match Self::entry(&key)?.get_secret() {
             Ok(v) => Ok(v),
             Err(keyring::Error::NoEntry) => Err(StoreError::NotFound),
             Err(e) => Err(StoreError::Unavailable(e.to_string())),
-        }
+        })
     }
     fn delete(&self, key: &str) -> Result<(), StoreError> {
-        match Self::entry(key)?.delete_credential() {
+        let key = key.to_owned();
+        with_timeout(OP_TIMEOUT, move || match Self::entry(&key)?.delete_credential() {
             Ok(()) => Ok(()),
             Err(keyring::Error::NoEntry) => Err(StoreError::NotFound),
             Err(e) => Err(StoreError::Unavailable(e.to_string())),
-        }
+        })
     }
 }
 
@@ -108,12 +132,40 @@ pub fn platform_store() -> Box<dyn SecretStore> {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests {
     use super::*;
 
+    /// Uji nyata Secret Service (gnome-keyring/KWallet). Dilewati bila tidak ada session bus
+    /// (mis. CI tanpa DBus); `tools/linux/test.sh` menjalankannya dengan gnome-keyring.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_secret_service_roundtrip() {
+        if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
+            eprintln!("lewati: tidak ada DBus session");
+            return;
+        }
+        let st = OsStore;
+        let key = format!("test-{}", uuid::Uuid::now_v7());
+        let secret = [9u8; 32];
+        st.set(&key, &secret).unwrap();
+        assert_eq!(st.get(&key).unwrap(), secret);
+        st.delete(&key).unwrap();
+        assert_eq!(st.get(&key), Err(StoreError::NotFound));
+    }
+
+    #[test]
+    fn timeout_turns_hang_into_unavailable() {
+        let r: Result<(), _> = with_timeout(std::time::Duration::from_millis(50), || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            Ok(())
+        });
+        assert!(matches!(r, Err(StoreError::Unavailable(_))));
+    }
+
     /// Uji nyata Windows Credential Manager (entri unik, dihapus lagi).
     #[test]
+    #[cfg(windows)]
     fn windows_credential_manager_roundtrip() {
         let st = OsStore;
         let key = format!("test-{}", uuid::Uuid::now_v7());
