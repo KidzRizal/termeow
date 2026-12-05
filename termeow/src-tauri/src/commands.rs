@@ -711,12 +711,27 @@ pub fn save_settings(state: S<'_>, settings: v::Settings) -> AppResult<()> {
     if !(1_000..=200_000).contains(&settings.scrollback) {
         return Err(AppError::invalid("Scrollback 1.000-200.000 baris"));
     }
+    let mut settings = settings;
+    settings.crash_dsn = opt(settings.crash_dsn.take());
+    if let Some(d) = &settings.crash_dsn {
+        crate::crash::Dsn::parse(d).map_err(AppError::invalid)?;
+    }
+    if settings.crash_reports && settings.crash_dsn.is_none() {
+        return Err(AppError::invalid("Isi DSN server crash report (Sentry/GlitchTip) untuk mengaktifkan"));
+    }
+    let consent = crate::crash::Consent {
+        enabled: settings.crash_reports,
+        dsn: settings.crash_dsn.clone(),
+        scrub_hosts: settings.crash_scrub_hosts,
+    };
     state.with_vault(|v| {
         let mut s = settings;
         // field internal tidak bisa diubah dari UI
         s.recovery_confirmed = v.settings().recovery_confirmed;
         Ok(v.save_settings(s)?)
-    })
+    })?;
+    // salinan persetujuan di luar vault: crash sebelum unlock tetap bisa dilaporkan
+    crate::crash::save_consent(&state.paths.dir, &consent).map_err(|e| AppError::new("io", e.to_string()))
 }
 
 /// Reveal password host/identity (VLT-10): wajib re-auth master password.

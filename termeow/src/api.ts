@@ -69,6 +69,9 @@ export interface Settings {
   default_local_shell: string | null;
   recovery_confirmed: boolean;
   lock_on_os_lock: boolean;
+  crash_reports: boolean;
+  crash_dsn: string | null;
+  crash_scrub_hosts: boolean;
 }
 export interface VaultStatus {
   exists: boolean;
@@ -222,6 +225,12 @@ export const m2 = {
 export type DeepLink =
   | { kind: "ssh"; user: string | null; host: string; port: number; password_dropped: boolean }
   | { kind: "host"; id: string };
+export const crashApi = {
+  status: () => invoke<{ pending: number; dir: string }>("crash_status"),
+  sendNow: () => invoke<number>("crash_send_now"),
+  clear: () => invoke<number>("crash_clear"),
+  validateDsn: (dsn: string) => invoke<string>("crash_validate_dsn", { dsn }),
+};
 export const links = {
   take: () => invoke<{ Ok: DeepLink } | { Err: string } | null>("deeplink_take"),
   sshHandlerStatus: () => invoke<boolean>("ssh_handler_status"),

@@ -37,12 +37,16 @@ qrcode = { version = "0.14", default-features = false }
 arboard = "3.7"
 tauri-plugin-dialog = "2"
 tauri-plugin-deep-link = "2.6"
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2.5", features = ["deep-link"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_RemoteDesktop", "Win32_Foundation"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [features]
 default = []

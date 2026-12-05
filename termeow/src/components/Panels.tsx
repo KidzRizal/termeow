@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { BackupSection, InstallKeyDialog } from "./M2Panels";
-import { links } from "../api";
+import { crashApi, links } from "../api";
 import { api, errCode, errMsg, type AppInfo, type Identity, type IdentityInput, type RecoveryChallenge, type SecurityMode, type Settings, type VaultStatus } from "../api";
 import { useStore } from "../store";
 import { LANGS, setLang, t } from "../lib/i18n";
@@ -346,6 +346,7 @@ export function SettingsPanel({ info, dataDir, status, onStatus }: { info: AppIn
         </div>
         <SshHandlerToggle />
         <BackupSection />
+        <CrashSection s={s} update={update} />
         <h3 className="section-title">{t("about")}</h3>
         <p className="small">Termeow {info?.version} · {info?.os}</p>
         <p className="tiny dim">{t("core_mode")}: {info?.core_mode}</p>
@@ -420,6 +421,56 @@ function SshHandlerToggle() {
         {t("ssh_handler")}
       </label>
       <p className="dim tiny">{t("ssh_handler_hint")}</p>
+    </>
+  );
+}
+
+/** PLT-03: crash reporting opt-in ke server milik pengguna (Sentry/GlitchTip). */
+function CrashSection({ s, update }: { s: Settings; update: (p: Partial<Settings>) => Promise<void> }) {
+  const notify = useStore((st) => st.notify);
+  const [dsn, setDsn] = useState(s.crash_dsn ?? "");
+  const [stat, setStat] = useState<{ pending: number; dir: string } | null>(null);
+  const [dsnErr, setDsnErr] = useState<string | null>(null);
+  const reload = () => crashApi.status().then(setStat).catch(() => {});
+  useEffect(() => {
+    reload();
+    const t = setInterval(reload, 5000); // crash bisa terjadi saat panel terbuka (sidecar)
+    return () => clearInterval(t);
+  }, []);
+  const saveDsn = async (): Promise<boolean> => {
+    const v = dsn.trim();
+    if (!v) { await update({ crash_dsn: null, crash_reports: false }); setDsnErr(null); return false; }
+    try { await crashApi.validateDsn(v); setDsnErr(null); } catch (e) { setDsnErr(errMsg(e)); return false; }
+    if (v !== s.crash_dsn) await update({ crash_dsn: v });
+    return true;
+  };
+  return (
+    <>
+      <h3 className="section-title">{t("crash_title")}</h3>
+      <p className="dim tiny">{t("crash_desc")}</p>
+      <Field label={t("crash_dsn")} hint={dsnErr ?? t("crash_dsn_hint")}>
+        <input value={dsn} spellCheck={false} placeholder="https://<key>@glitchtip.example.org/1" data-testid="crash-dsn"
+          onChange={(e) => setDsn(e.target.value)} onBlur={saveDsn} className={dsnErr ? "invalid" : undefined} />
+      </Field>
+      <label className="check">
+        <input type="checkbox" checked={s.crash_reports} data-testid="crash-enable"
+          onChange={async (e) => {
+            if (e.target.checked) { if (await saveDsn()) await update({ crash_dsn: dsn.trim(), crash_reports: true }); else if (!dsn.trim()) setDsnErr(t("crash_need_dsn")); }
+            else await update({ crash_reports: false });
+          }} />
+        {t("crash_enable")}
+      </label>
+      <label className="check"><input type="checkbox" checked={s.crash_scrub_hosts} onChange={(e) => update({ crash_scrub_hosts: e.target.checked })} /> {t("crash_scrub_hosts")}</label>
+      {stat && (
+        <div className="row small">
+          <span className="dim" data-testid="crash-pending">{t("crash_pending", { n: String(stat.pending) })}</span>
+          <span className="spacer" />
+          {stat.pending > 0 && s.crash_reports && (
+            <button className="btn small" onClick={async () => { try { notify(t("crash_sent", { n: String(await crashApi.sendNow()) })); } catch (e) { notify(errMsg(e), "err"); } reload(); }}>{t("crash_send_now")}</button>
+          )}
+          {stat.pending > 0 && <button className="btn small ghost" onClick={async () => { await crashApi.clear(); reload(); }}>{t("crash_clear")}</button>}
+        </div>
+      )}
     </>
   );
 }

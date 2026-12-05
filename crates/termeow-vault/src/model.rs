@@ -291,6 +291,14 @@ pub struct Settings {
     /// Kunci vault saat layar OS terkunci (US-07 AC3).
     #[serde(default = "yes")]
     pub lock_on_os_lock: bool,
+    /// Crash reporting (PLT-03): default OFF. DSN Sentry/GlitchTip milik pengguna.
+    #[serde(default)]
+    pub crash_reports: bool,
+    #[serde(default)]
+    pub crash_dsn: Option<String>,
+    /// Samarkan hostname/IP di laporan (default ya).
+    #[serde(default = "yes")]
+    pub crash_scrub_hosts: bool,
 }
 
 fn yes() -> bool {
@@ -321,6 +329,9 @@ impl Default for Settings {
             default_local_shell: None,
             recovery_confirmed: false,
             lock_on_os_lock: true,
+            crash_reports: false,
+            crash_dsn: None,
+            crash_scrub_hosts: true,
         }
     }
 }

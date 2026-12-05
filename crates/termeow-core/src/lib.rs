@@ -5,6 +5,7 @@
 //! - in-process (Android / fallback): [`run`] dengan [`termeow_proto::channel`]
 
 pub mod charset;
+pub mod crash;
 mod ctx;
 mod forward;
 pub mod keys;

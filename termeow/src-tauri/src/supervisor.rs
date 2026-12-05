@@ -51,6 +51,9 @@ pub fn start(app: AppHandle, state: Arc<AppState>) {
 }
 
 /// Lokasi sidecar: di samping exe aplikasi (bundle Tauri & target/<profile>).
+/// Folder crash report untuk sidecar (diset saat start).
+pub(crate) static CRASH_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
 fn sidecar_path() -> Option<std::path::PathBuf> {
     if std::env::var_os("TERMEOW_IN_PROCESS").is_some() {
         return None;
@@ -77,6 +80,9 @@ fn spawn_sidecar(
     path: &std::path::Path,
 ) -> std::io::Result<(mpsc::UnboundedSender<Command>, mpsc::UnboundedReceiver<Event>)> {
     let mut cmd = tokio::process::Command::new(path);
+    if let Some(dir) = CRASH_DIR.get() {
+        cmd.env(termeow_core::crash::CRASH_DIR_ENV, dir);
+    }
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit())

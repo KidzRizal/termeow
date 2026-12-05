@@ -46,18 +46,18 @@ Legenda: **Selesai** = jalan + ada tes otomatis · **Parsial** = jalan, sebagian
 | ID | Fitur | Status | Catatan / bukti |
 |---|---|---|---|
 | US-04 / SFT-01 | SFTP browser | Selesai | Tab SFTP dua panel lokal/remote; drag and drop, multi-select (Ctrl), rename, chmod (oktal + pratinjau rwx), mkdir, symlink, hapus rekursif dengan konfirmasi. Tes: `sftp_browse_ops_and_recursive_transfer`, smoke M2 langkah 5-8 |
-| US-04 / SFT-03 | Antrian transfer | Selesai | Upload/download rekursif di task core (UI tidak tertahan; listing tetap dilayani saat transfer), progress, cancel, retry; download ke `.part` lalu rename; path dari server yang keluar folder tujuan ditolak. Tes: `sftp_transfer_cancel_cleans_partial_file` (40 MiB), `rejects_traversal_from_server`. Resume parsial belum |
+| US-04 / SFT-03 | Antrian transfer | Selesai | Upload/download rekursif di task core (UI tidak tertahan), progress + kecepatan + ETA, cancel, Ulangi = resume (download dari `.part`, upload dari ukuran remote, file lengkap dilewati); panel kembali ke folder terakhir setelah sambung ulang; path keluar folder tujuan ditolak. Tes: `sftp_resume_continues_partial_transfers`, `sftp_transfer_cancel_cleans_partial_file`, smoke langkah 8 (server dimatikan di tengah download 24 MiB, hasil identik) |
 | US-05 / PFW-01 | Port forwarding | Selesai | Local (-L), remote (-R), dinamis SOCKS5 (-D); rule per host tersimpan terenkripsi; status port + jumlah koneksi; auto-start saat connect; bind default 127.0.0.1, selain loopback wajib konfirmasi. Tes: `port_forward_local_remote_dynamic`, `socks5_*`, smoke langkah 9-11 |
 | US-06 / TRM-08 | Snippet | Selesai | Variabel `{{nama}}` dirender di Rust, pratinjau wajib, jalankan di satu/beberapa sesi. Tes: `variables_and_render`, smoke langkah 4. Paket snippet: field tersedia, UI belum |
 | US-08 / CON-08 | Jump host | Selesai | Rantai s.d. 5 hop via direct-tcpip; host key setiap hop diverifikasi dengan known_hosts milik hop itu; diwariskan dari grup; siklus ditolak. Tes: `jump_host_chain_verifies_each_hop_and_env_is_sent`, `jump_chain_*`, smoke langkah 3 |
 | TRM-03 | Broadcast | Selesai (M1) | |
 | CON-11 | Auto-reconnect | Selesai | Lihat gap M1 |
-| CON-06 | Keepalive & env | Parsial | Keepalive + env (SetEnv, diwariskan grup). Charset/encoding selain UTF-8 belum |
-| VLT-03 | Impor | Selesai | Crate `termeow-import` (fungsi murni): ssh_config (Host/pola/negasi, ProxyJump, SetEnv), PuTTY .reg (UTF-16), CSV RFC 4180; password tidak pernah diimpor; pratinjau + deteksi host yang sudah ada. SecureCRT belum |
+| CON-06 | Keepalive, env, charset | Selesai | Keepalive + env (SetEnv, diwariskan grup) + encoding terminal per host (Shift_JIS, GBK, Big5, EUC-*, KOI8-R, Windows-125x, ISO-8859-*) via encoding_rs, streaming. Tes: `ssh_charset_converts_both_directions`, `charset::*` |
+| VLT-03 | Impor | Selesai | Crate `termeow-import` (fungsi murni): ssh_config (Host/pola/negasi, ProxyJump, SetEnv), PuTTY .reg (UTF-16), SecureCRT (ekspor XML + sesi .ini, folder jadi grup), CSV RFC 4180; password tidak pernah diimpor; pratinjau + deteksi host yang sudah ada |
 | VLT-09 | Backup & restore | Selesai | `.tmeow-backup` = age v1; penerima password (scrypt 2^18) atau recovery key (X25519 deterministik); bisa dibuka dengan `age` CLI resmi (diuji); restore Merge/Replace + pratinjau; backup otomatis sebelum restore (maks 3). Tes: `backup_roundtrip_merge_replace_and_auto_backup`, `recovery_key_roundtrip_and_tamper` |
 | KEY-03 | Pasang public key | Selesai | Append idempoten ke `~/.ssh/authorized_keys` (umask 077, chmod 600). Smoke langkah 12 |
-| PLT-02 | Deeplink ssh:// | Belum | |
-| PLT-03 | Crash reporting opt-in | Belum | |
+| PLT-02 | Deeplink | Selesai | `termeow://` selalu terdaftar, `ssh://` opt-in di Pengaturan; selalu dialog konfirmasi, tidak pernah auto-connect; password di URL dibuang; link menunggu sampai vault terbuka; single-instance meneruskan link ke jendela yang ada. Tes: `deeplink::*`, smoke `e2e-deeplink.mjs` 4/4 |
+| PLT-03 | Crash reporting opt-in | Selesai | Default OFF; panic app & sidecar ditulis lokal setelah scrubber (password/token/PEM/kunci SSH/hex/base64/user@host/IP/hostname opsional/path home/frasa recovery); kirim hanya bila opt-in ke DSN Sentry/GlitchTip milik pengguna (envelope, https; http hanya localhost). Tes: `crash::*`, `opt_in_upload_sends_envelope_and_deletes`, smoke `e2e-crash.mjs` 2/2 |
 
 ## Keamanan yang sudah diverifikasi otomatis
 
@@ -70,14 +70,15 @@ Legenda: **Selesai** = jalan + ada tes otomatis · **Parsial** = jalan, sebagian
 
 ## Hasil verifikasi (2026-12-05)
 
-- `cargo test --workspace`: 81 lulus, 0 gagal (12 E2E SSH vs server russh in-process: shell, auth, SFTP, transfer + cancel, forward L/R/D, jump host, exec).
+- `cargo test --workspace`: 102 lulus, 0 gagal (14 E2E SSH vs server russh in-process: shell, auth, SFTP, transfer + cancel + resume, forward L/R/D, jump host, exec, charset).
 - `cargo clippy --workspace --all-targets -D warnings`: bersih. `cargo fmt`: bersih.
-- `vitest`: 10 lulus. `tsc --noEmit`: bersih.
+- `vitest`: 13 lulus. `tsc --noEmit`: bersih.
 - Smoke UI nyata M1 (`tools/smoke/e2e-ui.mjs`): 19/19 langkah lulus.
-- Smoke UI nyata M2 (`tools/smoke/e2e-m2.mjs`): 12/12 langkah lulus.
+- Smoke UI nyata M2 (`tools/smoke/e2e-m2.mjs`): 14/14 langkah lulus (termasuk resume setelah server dimatikan).
+- Smoke deeplink (`tools/smoke/e2e-deeplink.mjs`): 4/4. Smoke crash reporting (`tools/smoke/e2e-crash.mjs`): 2/2.
 
 ## Langkah berikutnya yang direkomendasikan
 
-1. Sisa M2: deeplink `ssh://`/`termeow://` dengan dialog konfirmasi (PLT-02), crash reporting opt-in yang bisa di-self-host (PLT-03), charset per host (CON-06), resume transfer.
+1. M2 lengkap (13/13 fitur). Sisa kecil: UI paket snippet.
 2. Paket: signing + updater (PLT-01), Linux AppImage/deb.
 3. M3: hardware key (KEY-04), agent forwarding, dll.

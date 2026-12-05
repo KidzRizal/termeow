@@ -27,6 +27,9 @@ russh = { version = "0.66", default-features = false, features = ["ring", "flate
 portable-pty.workspace = true
 russh-sftp = "4"
 encoding_rs = "0.8"
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
 rand10 = { package = "rand", version = "0.10", features = ["thread_rng"] }
 
 

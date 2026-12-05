@@ -10,6 +10,14 @@ async fn main() -> anyhow::Result<()> {
         println!("termeow-core {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    // crash report lokal (disamarkan); host menentukan folder. Pengiriman hanya oleh host bila opt-in.
+    if let Some(dir) = std::env::var_os(termeow_core::crash::CRASH_DIR_ENV) {
+        termeow_core::crash::install_panic_hook("core", dir.into(), true);
+    }
+    if cfg!(debug_assertions) && std::env::var_os("TERMEOW_TEST_PANIC_CORE").is_some() {
+        // khusus uji: panic di task terpisah (proses tetap hidup, seperti panic per sesi)
+        tokio::spawn(async { panic!("uji crash core password=rahasia-uji ke root@db.internal.example") });
+    }
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(tracing_subscriber::EnvFilter::from_env("TERMEOW_LOG"))

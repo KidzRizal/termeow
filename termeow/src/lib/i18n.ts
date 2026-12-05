@@ -243,6 +243,17 @@ const id = {
   transfer_conn_lost: "Koneksi terputus. Sambung ulang lalu tekan Ulangi untuk melanjutkan.",
   transfer_not_found: "File atau folder tidak ditemukan.",
   transfer_denied: "Akses ditolak oleh sistem file.",
+  crash_title: "Laporan crash",
+  crash_desc: "Nonaktif secara default. Jika diaktifkan, laporan crash (tanpa password, kunci, username, perintah, atau isi terminal) dikirim ke server Sentry/GlitchTip milik Anda sendiri.",
+  crash_dsn: "DSN server",
+  crash_dsn_hint: "DSN dari proyek Sentry atau GlitchTip (self-hosted).",
+  crash_need_dsn: "Isi DSN terlebih dahulu.",
+  crash_enable: "Kirim laporan crash",
+  crash_scrub_hosts: "Samarkan hostname dan alamat IP di laporan",
+  crash_pending: "{n} laporan tersimpan di perangkat",
+  crash_send_now: "Kirim sekarang",
+  crash_sent: "{n} laporan terkirim",
+  crash_clear: "Hapus",
 };
 type Dict = typeof id;
 const en: Dict = {
@@ -331,6 +342,10 @@ const en: Dict = {
   ssh_handler: "Open ssh:// links with Termeow", ssh_handler_hint: "Links always ask for confirmation; they never connect automatically.",
   charset: "Terminal encoding", charset_hint: "For legacy servers that do not use UTF-8.",
   transfer_conn_lost: "Connection lost. Reconnect, then press Retry to resume.", transfer_not_found: "File or folder not found.", transfer_denied: "Permission denied by the file system.",
+  crash_title: "Crash reports", crash_desc: "Off by default. When enabled, crash reports (without passwords, keys, usernames, commands or terminal content) are sent to your own Sentry/GlitchTip server.",
+  crash_dsn: "Server DSN", crash_dsn_hint: "DSN of a Sentry or self-hosted GlitchTip project.", crash_need_dsn: "Enter a DSN first.",
+  crash_enable: "Send crash reports", crash_scrub_hosts: "Mask hostnames and IP addresses in reports",
+  crash_pending: "{n} report(s) stored on this device", crash_send_now: "Send now", crash_sent: "{n} report(s) sent", crash_clear: "Delete",
 };
 
 export type Key = keyof Dict;

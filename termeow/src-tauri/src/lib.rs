@@ -6,6 +6,7 @@
 
 mod clip;
 mod commands;
+mod crash;
 mod deeplink;
 mod dto;
 mod error;
@@ -42,6 +43,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = commands::data_dir(app.handle())?;
+            crash::init(data_dir.clone());
+            let _ = supervisor::CRASH_DIR.set(crash::crash_dir(&data_dir));
             let state = Arc::new(commands::AppState::new(data_dir));
             app.manage(state.clone());
             app.manage(m2::PendingImport(Default::default()));
@@ -96,6 +99,10 @@ pub fn run() {
             commands::prompt_answer,
             commands::secret_reveal,
             deeplink::deeplink_take,
+            crash::crash_status,
+            crash::crash_send_now,
+            crash::crash_clear,
+            crash::crash_validate_dsn,
             deeplink::ssh_handler_status,
             deeplink::ssh_handler_set,
             m2::sftp_open,
