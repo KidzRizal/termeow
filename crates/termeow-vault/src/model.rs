@@ -154,10 +154,20 @@ pub struct Snippet {
     pub id: String,
     pub name: String,
     pub script: String,
+    /// Id `SnippetPackage` (None = tanpa paket).
     #[serde(default)]
     pub package: Option<String>,
 }
 entity!(Snippet, "snippet");
+
+/// Paket snippet: pengelompokan snippet (TRM-08).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SnippetPackage {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+}
+entity!(SnippetPackage, "snippet_package");
 
 impl Snippet {
     /// Nama variabel `{{nama}}` unik sesuai urutan kemunculan.

@@ -258,18 +258,74 @@ pub fn snippet_save(state: S<'_>, snippet: SnippetDto) -> AppResult<String> {
         return Err(AppError::invalid("Nama dan isi snippet wajib diisi"));
     }
     state.with_vault(|v| {
-        Ok(v.put(v::Snippet {
-            id: snippet.id,
-            name: snippet.name.trim().to_owned(),
-            script: snippet.script,
-            package: opt(snippet.package),
-        })?)
+        let package = opt(snippet.package);
+        if let Some(p) = &package {
+            v.get::<v::SnippetPackage>(p).map_err(|_| AppError::invalid("Paket snippet tidak ditemukan"))?;
+        }
+        Ok(v.put(v::Snippet { id: snippet.id, name: snippet.name.trim().to_owned(), script: snippet.script, package })?)
     })
 }
 
 #[tauri::command]
 pub fn snippet_delete(state: S<'_>, id: String) -> AppResult<()> {
     state.with_vault(|v| Ok(v.delete::<v::Snippet>(&id)?))
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SnippetPackageDto {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+}
+
+#[tauri::command]
+pub fn snippet_package_list(state: S<'_>) -> AppResult<Vec<SnippetPackageDto>> {
+    state.with_vault(|v| {
+        let mut out: Vec<_> =
+            v.list::<v::SnippetPackage>()?.into_iter().map(|p| SnippetPackageDto { id: p.id, name: p.name }).collect();
+        out.sort_by_key(|p| p.name.to_lowercase());
+        Ok(out)
+    })
+}
+
+#[tauri::command]
+pub fn snippet_package_save(state: S<'_>, package: SnippetPackageDto) -> AppResult<String> {
+    state.touch();
+    let name = package.name.trim().to_owned();
+    if name.is_empty() {
+        return Err(AppError::invalid("Nama paket wajib diisi"));
+    }
+    state.with_vault(|v| {
+        if v.list::<v::SnippetPackage>()?.iter().any(|p| p.id != package.id && p.name.eq_ignore_ascii_case(&name)) {
+            return Err(AppError::invalid("Paket dengan nama itu sudah ada"));
+        }
+        Ok(v.put(v::SnippetPackage { id: package.id, name })?)
+    })
+}
+
+/// Hapus paket. `with_snippets` = false: snippet di dalamnya pindah ke "tanpa paket".
+#[tauri::command]
+pub fn snippet_package_delete(state: S<'_>, id: String, with_snippets: bool) -> AppResult<usize> {
+    state.touch();
+    state.with_vault(|v| Ok(v.delete_snippet_package(&id, with_snippets)?))
+}
+
+/// Pindahkan beberapa snippet ke paket (None = tanpa paket).
+#[tauri::command]
+pub fn snippet_move(state: S<'_>, ids: Vec<String>, package: Option<String>) -> AppResult<()> {
+    state.touch();
+    state.with_vault(|v| {
+        let package = opt(package);
+        if let Some(p) = &package {
+            v.get::<v::SnippetPackage>(p).map_err(|_| AppError::invalid("Paket snippet tidak ditemukan"))?;
+        }
+        for id in ids {
+            let mut s = v.get::<v::Snippet>(&id)?;
+            s.package = package.clone();
+            v.put(s)?;
+        }
+        Ok(())
+    })
 }
 
 /// Pratinjau: script dengan variabel terisi (tidak dikirim ke mana pun).

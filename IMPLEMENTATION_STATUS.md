@@ -48,7 +48,7 @@ Legenda: **Selesai** = jalan + ada tes otomatis · **Parsial** = jalan, sebagian
 | US-04 / SFT-01 | SFTP browser | Selesai | Tab SFTP dua panel lokal/remote; drag and drop, multi-select (Ctrl), rename, chmod (oktal + pratinjau rwx), mkdir, symlink, hapus rekursif dengan konfirmasi. Tes: `sftp_browse_ops_and_recursive_transfer`, smoke M2 langkah 5-8 |
 | US-04 / SFT-03 | Antrian transfer | Selesai | Upload/download rekursif di task core (UI tidak tertahan), progress + kecepatan + ETA, cancel, Ulangi = resume (download dari `.part`, upload dari ukuran remote, file lengkap dilewati); panel kembali ke folder terakhir setelah sambung ulang; path keluar folder tujuan ditolak. Tes: `sftp_resume_continues_partial_transfers`, `sftp_transfer_cancel_cleans_partial_file`, smoke langkah 8 (server dimatikan di tengah download 24 MiB, hasil identik) |
 | US-05 / PFW-01 | Port forwarding | Selesai | Local (-L), remote (-R), dinamis SOCKS5 (-D); rule per host tersimpan terenkripsi; status port + jumlah koneksi; auto-start saat connect; bind default 127.0.0.1, selain loopback wajib konfirmasi. Tes: `port_forward_local_remote_dynamic`, `socks5_*`, smoke langkah 9-11 |
-| US-06 / TRM-08 | Snippet | Selesai | Variabel `{{nama}}` dirender di Rust, pratinjau wajib, jalankan di satu/beberapa sesi. Tes: `variables_and_render`, smoke langkah 4. Paket snippet: field tersedia, UI belum |
+| US-06 / TRM-08 | Snippet | Selesai | Variabel `{{nama}}` dirender di Rust, pratinjau wajib, jalankan di satu/beberapa sesi. Tes: `variables_and_render`, smoke langkah 4. Paket snippet: entity `snippet_package` (ikut backup/restore), buat/ganti nama (nama unik)/lipat, pindah snippet antar paket, hapus paket dengan pilihan snippet dipertahankan (pindah ke Tanpa paket) atau ikut dihapus. Tes: `snippet_package_delete_moves_or_removes`, smoke M2 langkah 5 |
 | US-08 / CON-08 | Jump host | Selesai | Rantai s.d. 5 hop via direct-tcpip; host key setiap hop diverifikasi dengan known_hosts milik hop itu; diwariskan dari grup; siklus ditolak. Tes: `jump_host_chain_verifies_each_hop_and_env_is_sent`, `jump_chain_*`, smoke langkah 3 |
 | TRM-03 | Broadcast | Selesai (M1) | |
 | CON-11 | Auto-reconnect | Selesai | Lihat gap M1 |
@@ -72,13 +72,13 @@ Legenda: **Selesai** = jalan + ada tes otomatis · **Parsial** = jalan, sebagian
 
 - `cargo test --workspace`: 102 lulus, 0 gagal (14 E2E SSH vs server russh in-process: shell, auth, SFTP, transfer + cancel + resume, forward L/R/D, jump host, exec, charset).
 - `cargo clippy --workspace --all-targets -D warnings`: bersih. `cargo fmt`: bersih.
-- `vitest`: 13 lulus. `tsc --noEmit`: bersih.
+- `vitest`: 14 lulus. `tsc --noEmit`: bersih.
 - Smoke UI nyata M1 (`tools/smoke/e2e-ui.mjs`): 19/19 langkah lulus.
-- Smoke UI nyata M2 (`tools/smoke/e2e-m2.mjs`): 14/14 langkah lulus (termasuk resume setelah server dimatikan).
+- Smoke UI nyata M2 (`tools/smoke/e2e-m2.mjs`): 15/15 langkah lulus (termasuk resume setelah server dimatikan).
 - Smoke deeplink (`tools/smoke/e2e-deeplink.mjs`): 4/4. Smoke crash reporting (`tools/smoke/e2e-crash.mjs`): 2/2.
 
 ## Langkah berikutnya yang direkomendasikan
 
-1. M2 lengkap (13/13 fitur). Sisa kecil: UI paket snippet.
+1. M2 lengkap (13/13 fitur, termasuk paket snippet).
 2. Rilis publik: buat repo `KidzRizal/termeow-releases` + unggah artefak & `stable.json`; Authenticode (butuh sertifikat); rpm/Flatpak.
 3. M3: hardware key (KEY-04), agent forwarding, dll.

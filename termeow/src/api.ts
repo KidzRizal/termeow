@@ -194,6 +194,7 @@ export type SftpReply =
   | { type: "error"; message: string; code: number | null };
 export type ForwardKind = "local" | "remote" | "dynamic";
 export interface PfRule { id: string; host_id: string; label: string; kind: ForwardKind; bind_host: string; bind_port: number; dest_host: string; dest_port: number; auto_start: boolean }
+export interface SnippetPackage { id: string; name: string }
 export interface Snippet { id: string; name: string; script: string; package: string | null; variables: string[] }
 export interface ImportedHost { alias: string; address: string; port: number | null; username: string | null; jump: string[]; group: string | null; identity_file: string | null; exists: boolean }
 export interface ImportPreview { format: "ssh_config" | "putty" | "csv"; hosts: ImportedHost[]; warnings: string[] }
@@ -212,6 +213,10 @@ export const m2 = {
   snippetList: () => invoke<Snippet[]>("snippet_list"),
   snippetSave: (snippet: Snippet) => invoke<string>("snippet_save", { snippet }),
   snippetDelete: (id: string) => invoke<void>("snippet_delete", { id }),
+  snippetPackageList: () => invoke<SnippetPackage[]>("snippet_package_list"),
+  snippetPackageSave: (pkg: SnippetPackage) => invoke<string>("snippet_package_save", { package: pkg }),
+  snippetPackageDelete: (id: string, withSnippets: boolean) => invoke<number>("snippet_package_delete", { id, withSnippets }),
+  snippetMove: (ids: string[], pkg: string | null) => invoke<void>("snippet_move", { ids, package: pkg }),
   snippetRender: (id: string, values: [string, string][]) => invoke<string>("snippet_render", { id, values }),
   snippetRun: (id: string, values: [string, string][], sids: number[]) => invoke<void>("snippet_run", { id, values, sids }),
   keyInstall: (keyId: string, hostId: string) => invoke<Opened>("key_install", { keyId, hostId }),

@@ -465,12 +465,32 @@ impl Vault {
         crate::backup::decrypt_with(&std::fs::read(path)?, &self.auto_backup_identity())
     }
 
+    /// Hapus paket snippet. `with_snippets`: snippet di dalamnya ikut dihapus;
+    /// jika tidak, snippet dipindah ke "tanpa paket". Mengembalikan jumlah snippet terdampak.
+    pub fn delete_snippet_package(&mut self, id: &str, with_snippets: bool) -> Result<usize> {
+        self.get::<crate::SnippetPackage>(id)?;
+        let inside: Vec<crate::Snippet> =
+            self.list::<crate::Snippet>()?.into_iter().filter(|s| s.package.as_deref() == Some(id)).collect();
+        let n = inside.len();
+        for mut s in inside {
+            if with_snippets {
+                self.delete::<crate::Snippet>(&s.id)?;
+            } else {
+                s.package = None;
+                self.put(s)?;
+            }
+        }
+        self.delete::<crate::SnippetPackage>(id)?;
+        Ok(n)
+    }
+
     /// Restore isi backup. Merge: entity dari backup menimpa hanya jika id baru atau
     /// revision backup lebih tinggi. Replace: semua entity lokal dihapus dulu.
     /// Settings tidak pernah ditimpa (preferensi per perangkat). Backup otomatis
     /// kondisi sekarang dibuat lebih dulu. Mengembalikan jumlah entity yang ditulis.
     pub fn restore(&mut self, p: &crate::backup::Payload, replace: bool, app_version: &str) -> Result<usize> {
-        const KNOWN: &[&str] = &["host", "group", "tag", "identity", "ssh_key", "known_host", "pf_rule", "snippet"];
+        const KNOWN: &[&str] =
+            &["host", "group", "tag", "identity", "ssh_key", "known_host", "pf_rule", "snippet", "snippet_package"];
         self.auto_backup(app_version)?;
         let tx = self.conn.unchecked_transaction()?;
         if replace {
@@ -723,7 +743,9 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        v.put(crate::Snippet { name: "up".into(), script: "uptime".into(), ..Default::default() }).unwrap();
+        let pkg = v.put(crate::SnippetPackage { name: "ops".into(), ..Default::default() }).unwrap();
+        v.put(crate::Snippet { name: "up".into(), script: "uptime".into(), package: Some(pkg), ..Default::default() })
+            .unwrap();
         let mut s = v.settings();
         s.font_size = 20;
         v.save_settings(s).unwrap();
@@ -735,6 +757,7 @@ mod tests {
         assert_eq!(decrypt(&by_rk, Secret::RecoveryKey(&rk)).unwrap().entities.len(), p.entities.len());
         let pv = p.preview();
         assert!(pv.counts.contains(&("host".into(), 2)) && pv.counts.contains(&("snippet".into(), 1)));
+        assert!(pv.counts.contains(&("snippet_package".into(), 1)));
 
         // restore ke vault LAIN (LMK berbeda): password host ikut kembali
         let (_t2, paths2) = tmp("bk2");
@@ -743,7 +766,7 @@ mod tests {
         let mut s2 = v2.settings();
         s2.font_size = 11;
         v2.save_settings(s2).unwrap();
-        assert_eq!(v2.restore(&p, false, "t").unwrap(), 3, "settings tidak direstore");
+        assert_eq!(v2.restore(&p, false, "t").unwrap(), 4, "settings tidak direstore");
         let hosts = v2.list::<Host>().unwrap();
         assert_eq!(hosts.len(), 3, "merge mempertahankan host lokal");
         let b = hosts.iter().find(|h| h.alias == "b").unwrap();
@@ -756,7 +779,7 @@ mod tests {
         let mut ha = v2.get::<Host>(&a).unwrap();
         ha.alias = "a-diubah".into();
         v2.put(ha).unwrap();
-        assert_eq!(v2.restore(&p, true, "t").unwrap(), 3);
+        assert_eq!(v2.restore(&p, true, "t").unwrap(), 4);
         let mut names: Vec<_> = v2.list::<Host>().unwrap().into_iter().map(|h| h.alias).collect();
         names.sort();
         assert_eq!(names, ["a", "b"]);
@@ -773,6 +796,39 @@ mod tests {
         assert!(ap.entities.iter().any(|e| e.entity_type == "host"));
         // vault lain tidak bisa membaca backup otomatis vault ini
         assert!(v.read_auto_backup(latest).is_err());
+    }
+
+    #[test]
+    fn snippet_package_delete_moves_or_removes() {
+        let (_t, paths) = tmp("sp");
+        let (mut v, _) = Vault::create(&paths, PW, P).unwrap();
+        let ops = v.put(crate::SnippetPackage { name: "ops".into(), ..Default::default() }).unwrap();
+        let db = v.put(crate::SnippetPackage { name: "db".into(), ..Default::default() }).unwrap();
+        let sn = |v: &mut Vault, name: &str, pkg: &str| {
+            v.put(crate::Snippet {
+                name: name.into(),
+                script: "true".into(),
+                package: Some(pkg.into()),
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        sn(&mut v, "a", &ops);
+        sn(&mut v, "b", &ops);
+        sn(&mut v, "c", &db);
+        v.put(crate::Snippet { name: "lepas".into(), script: "true".into(), ..Default::default() }).unwrap();
+
+        assert_eq!(v.delete_snippet_package(&ops, false).unwrap(), 2);
+        let all = v.list::<crate::Snippet>().unwrap();
+        assert_eq!(all.len(), 4, "snippet tidak ikut terhapus");
+        assert_eq!(all.iter().filter(|s| s.package.is_none()).count(), 3);
+        assert!(v.get::<crate::SnippetPackage>(&ops).is_err());
+
+        assert_eq!(v.delete_snippet_package(&db, true).unwrap(), 1);
+        let names: Vec<_> = v.list::<crate::Snippet>().unwrap().into_iter().map(|s| s.name).collect();
+        assert!(!names.contains(&"c".to_string()) && names.len() == 3);
+        assert!(v.list::<crate::SnippetPackage>().unwrap().is_empty());
+        assert!(v.delete_snippet_package(&db, false).is_err(), "paket yang sudah dihapus");
     }
 
     #[test]

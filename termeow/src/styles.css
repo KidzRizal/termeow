@@ -232,6 +232,10 @@ body.dragging-row, body.dragging-row * { cursor: row-resize !important; user-sel
 .chip-x { background: none; border: 0; color: inherit; margin-left: 4px; cursor: pointer; opacity: .7; }
 .chip-select { width: auto; font-size: 12px; padding: 2px 6px; }
 .snippet-code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.group-row span.caret { display: inline-block; flex: none; }
+.dim-icon { display: inline-flex; opacity: .35; }
+.package + .package, .package + .group-row { margin-top: 6px; }
+.package-empty { margin: 2px 0 6px 58px; }
 .snippet-preview { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; white-space: pre-wrap; font-size: 12px; max-height: 160px; overflow: auto; margin: 4px 0 10px; }
 textarea.mono { font-family: var(--mono, monospace); font-size: 12px; }
 .import-list { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); margin: 8px 0; }

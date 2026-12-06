@@ -126,6 +126,36 @@ await c.click("[data-testid=snippet-go]");
 await c.waitFor(`${termText}.split('\\n').some(l => l.trim() === 'meong-snip-7')`, 10000, "output snippet");
 ok("snippet {{kata}}/{{angka}}: pratinjau benar, dijalankan di sesi, output 'meong-snip-7'");
 
+// 2b. paket snippet: buat, pindahkan snippet, tambah dari paket, ganti nama, hapus (snippet dipertahankan)
+const jsClick = (sel) => c.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) throw new Error('tidak ada: ' + ${JSON.stringify(sel)}); e.click(); return true })()`);
+const pkgState = `JSON.stringify([...document.querySelectorAll('[data-testid=package]')].map(p => [p.dataset.name, p.querySelector('[data-testid=package-count]').textContent, [...p.querySelectorAll('[data-testid=snippet] b')].map(b => b.textContent)]))`;
+await jsClick("[data-testid=new-package]");
+await setInput("[data-testid=package-name]", "ops");
+await c.clickText(".modal button", "Simpan");
+await c.waitFor(`document.querySelectorAll('[data-testid=package]').length === 1 && !document.querySelector('.modal')`, 5000, "paket dibuat");
+await jsClick("[data-testid=snippet-edit]");
+await choose("[data-testid=snippet-package]", "ops");
+await c.clickText(".modal button", "Simpan");
+await c.waitFor(`${pkgState} === JSON.stringify([["ops","1",["sapa"]]])`, 5000, "snippet pindah ke paket");
+await jsClick("[data-testid=package-add]");
+await c.waitFor(`document.querySelector('[data-testid=snippet-package]')?.selectedOptions[0]?.textContent === 'ops'`, 5000, "paket terpilih otomatis");
+await setField("Nama", "disk");
+await setInput("[data-testid=snippet-script]", "df -h");
+await c.clickText(".modal button", "Simpan");
+await c.waitFor(`${pkgState} === JSON.stringify([["ops","2",["disk","sapa"]]])`, 5000, "snippet baru di paket");
+await jsClick("[data-testid=package-rename]");
+await setInput("[data-testid=package-name]", "ops-prod");
+await c.clickText(".modal button", "Simpan");
+await c.waitFor(`${pkgState} === JSON.stringify([["ops-prod","2",["disk","sapa"]]])`, 5000, "paket diganti nama");
+await jsClick("[data-testid=package-caret]");
+await c.waitFor(`document.querySelectorAll('[data-testid=package] [data-testid=snippet]').length === 0`, 3000, "paket dilipat");
+await jsClick("[data-testid=package-caret]");
+await jsClick("[data-testid=package-delete]");
+await jsClick("[data-testid=package-delete-keep]");
+await c.waitFor(`document.querySelectorAll('[data-testid=package]').length === 0 && document.querySelectorAll('[data-testid=snippet]').length === 2 && [...document.querySelectorAll('[data-testid=snippet]')].every(s => s.dataset.package === '')`, 5000, "paket dihapus, snippet tetap");
+await c.screenshot(`${SHOTS}/m2-02-packages.png`);
+ok("paket snippet: buat, pindah, tambah dari paket, ganti nama, lipat, hapus paket (2 snippet dipertahankan)");
+
 // 3. SFTP: buka dari tab tools, upload folder, rename, chmod, symlink, download, delete
 fs.rmSync(WORK, { recursive: true, force: true });
 fs.mkdirSync(path.join(WORK, "kirim", "sub"), { recursive: true });

@@ -1,7 +1,7 @@
-// Panel M2: Port forwarding (US-05), Snippet (US-06), Impor host (VLT-03),
+// Panel M2: Port forwarding (US-05), Snippet + paket (US-06/TRM-08), Impor host (VLT-03),
 // Backup & restore (VLT-09), pasang public key (KEY-03).
 import { useEffect, useMemo, useState } from "react";
-import { api, errMsg, errCode, m2, type BackupPreview, type ImportPreview, type PfRule, type Snippet } from "../api";
+import { api, errMsg, errCode, m2, type BackupPreview, type ImportPreview, type PfRule, type Snippet, type SnippetPackage } from "../api";
 import { useStore } from "../store";
 import { t } from "../lib/i18n";
 import { Field, Icon, Modal, PasswordInput } from "./ui";
@@ -171,44 +171,81 @@ function RuleForm({ rule, onClose, onSaved }: { rule: PfRule; onClose: () => voi
 export function SnippetsPanel() {
   const { notify } = useStore();
   const [list, setList] = useState<Snippet[]>([]);
+  const [pkgs, setPkgs] = useState<SnippetPackage[]>([]);
   const [edit, setEdit] = useState<Snippet | null>(null);
+  const [editPkg, setEditPkg] = useState<SnippetPackage | null>(null);
+  const [delPkg, setDelPkg] = useState<SnippetPackage | null>(null);
   const [runIt, setRunIt] = useState<Snippet | null>(null);
-  const load = () => m2.snippetList().then(setList).catch((e) => notify(errMsg(e), "err"));
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const load = () => Promise.all([m2.snippetList(), m2.snippetPackageList()])
+    .then(([s, p]) => { setList(s); setPkgs(p); })
+    .catch((e) => notify(errMsg(e), "err"));
   useEffect(() => { load(); }, []);
+  const byName = (a: Snippet, b: Snippet) => a.name.localeCompare(b.name);
+  const loose = list.filter((s) => !s.package || !pkgs.some((p) => p.id === s.package)).sort(byName);
+  const blank = (pkg: string | null): Snippet => ({ id: "", name: "", script: "", package: pkg, variables: [] });
+
+  const row = (s: Snippet, depth: number) => (
+    <div key={s.id} className="item" data-testid="snippet" data-package={s.package ?? ""} style={depth ? { paddingLeft: 52 } : undefined}>
+      <div className="item-main">
+        <b>{s.name}</b>
+        <code className="tiny dim snippet-code" title={s.script}>{s.script.split("\n")[0]}</code>
+      </div>
+      <div className="row-actions show">
+        <button className="btn small primary" onClick={() => setRunIt(s)} data-testid="snippet-run">{t("run")}</button>
+        <button className="icon-btn" title={t("edit")} onClick={() => setEdit(s)} data-testid="snippet-edit"><Icon name="edit" /></button>
+        <button className="icon-btn" title={t("delete")} onClick={async () => {
+          if (!confirm(t("confirm_delete", { name: s.name }))) return;
+          await m2.snippetDelete(s.id).catch((e) => notify(errMsg(e), "err"));
+          load();
+        }}><Icon name="trash" /></button>
+      </div>
+    </div>
+  );
+
   return (
     <div className="panel">
       <div className="panel-head">
         <h2>{t("snippets")}</h2>
         <span className="spacer" />
-        <button className="icon-btn" title={t("new_snippet")} onClick={() => setEdit({ id: "", name: "", script: "", package: null, variables: [] })} data-testid="new-snippet"><Icon name="plus" /></button>
+        <button className="icon-btn" title={t("new_package")} onClick={() => setEditPkg({ id: "", name: "" })} data-testid="new-package"><Icon name="folder" /></button>
+        <button className="icon-btn" title={t("new_snippet")} onClick={() => setEdit(blank(null))} data-testid="new-snippet"><Icon name="plus" /></button>
       </div>
       <div className="list">
-        {list.length === 0 && <p className="empty dim">{t("no_snippets")}</p>}
-        {list.map((s) => (
-          <div key={s.id} className="item" data-testid="snippet">
-            <div className="item-main">
-              <b>{s.name}</b>
-              <code className="tiny dim snippet-code">{s.script.split("\n")[0]}</code>
+        {list.length === 0 && pkgs.length === 0 && <p className="empty dim">{t("no_snippets")}</p>}
+        {pkgs.map((p) => {
+          const open = !collapsed.has(p.id);
+          const inside = list.filter((s) => s.package === p.id).sort(byName);
+          return (
+            <div key={p.id} className="package" data-testid="package" data-name={p.name}>
+              <div className="group-row">
+                <button className="caret" onClick={() => { const c = new Set(collapsed); open ? c.add(p.id) : c.delete(p.id); setCollapsed(c); }} data-testid="package-caret">{open ? "▾" : "▸"}</button>
+                <Icon name="folder" />
+                <span className="group-name">{p.name}</span>
+                <span className="dim small" data-testid="package-count">{inside.length}</span>
+                <div className="row-actions">
+                  <button className="icon-btn" title={t("new_snippet")} onClick={() => setEdit(blank(p.id))} data-testid="package-add"><Icon name="plus" /></button>
+                  <button className="icon-btn" title={t("rename")} onClick={() => setEditPkg(p)} data-testid="package-rename"><Icon name="edit" /></button>
+                  <button className="icon-btn" title={t("delete")} onClick={() => setDelPkg(p)} data-testid="package-delete"><Icon name="trash" /></button>
+                </div>
+              </div>
+              {open && inside.length === 0 && <p className="dim tiny package-empty">{t("package_empty")}</p>}
+              {open && inside.map((s) => row(s, 1))}
             </div>
-            <div className="row-actions show">
-              <button className="btn small primary" onClick={() => setRunIt(s)} data-testid="snippet-run">{t("run")}</button>
-              <button className="icon-btn" title={t("edit")} onClick={() => setEdit(s)}><Icon name="edit" /></button>
-              <button className="icon-btn" title={t("delete")} onClick={async () => {
-                if (!confirm(t("confirm_delete", { name: s.name }))) return;
-                await m2.snippetDelete(s.id).catch((e) => notify(errMsg(e), "err"));
-                load();
-              }}><Icon name="trash" /></button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
+        {pkgs.length > 0 && loose.length > 0 && <div className="group-row" data-testid="no-package"><span className="caret" /><span className="dim-icon"><Icon name="folder" /></span><span className="group-name dim">{t("no_package")}</span><span className="dim small">{loose.length}</span></div>}
+        {loose.map((s) => row(s, pkgs.length > 0 ? 1 : 0))}
       </div>
-      {edit && <SnippetForm s={edit} onClose={() => setEdit(null)} onSaved={load} />}
+      {edit && <SnippetForm s={edit} pkgs={pkgs} onClose={() => setEdit(null)} onSaved={load} />}
+      {editPkg && <PackageForm p={editPkg} onClose={() => setEditPkg(null)} onSaved={load} />}
+      {delPkg && <DeletePackage p={delPkg} count={list.filter((s) => s.package === delPkg.id).length} onClose={() => setDelPkg(null)} onDone={load} />}
       {runIt && <RunSnippet s={runIt} onClose={() => setRunIt(null)} />}
     </div>
   );
 }
 
-function SnippetForm({ s, onClose, onSaved }: { s: Snippet; onClose: () => void; onSaved: () => void }) {
+function SnippetForm({ s, pkgs, onClose, onSaved }: { s: Snippet; pkgs: SnippetPackage[]; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState(s);
   const [err, setErr] = useState("");
   return (
@@ -218,12 +255,53 @@ function SnippetForm({ s, onClose, onSaved }: { s: Snippet; onClose: () => void;
         try { await m2.snippetSave(f); onSaved(); onClose(); } catch (x) { setErr(errMsg(x)); }
       }}>
         <Field label={t("name")}><input autoFocus required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label={t("package")}>
+          <select value={f.package ?? ""} onChange={(e) => setF({ ...f, package: e.target.value || null })} data-testid="snippet-package">
+            <option value="">{t("no_package")}</option>
+            {pkgs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </Field>
         <Field label={t("script")} hint={t("variables_hint")}>
           <textarea rows={5} required spellCheck={false} className="mono" value={f.script} onChange={(e) => setF({ ...f, script: e.target.value })} placeholder="journalctl -u {{service}} -n {{lines}} --no-pager" data-testid="snippet-script" />
         </Field>
         {err && <p className="error">{err}</p>}
         <div className="row"><button type="button" className="btn" onClick={onClose}>{t("cancel")}</button><span className="spacer" /><button className="btn primary">{t("save")}</button></div>
       </form>
+    </Modal>
+  );
+}
+
+function PackageForm({ p, onClose, onSaved }: { p: SnippetPackage; onClose: () => void; onSaved: () => void }) {
+  const [name, setName] = useState(p.name);
+  const [err, setErr] = useState("");
+  return (
+    <Modal title={p.id ? t("rename") : t("new_package")} onClose={onClose}>
+      <form onSubmit={async (e) => {
+        e.preventDefault();
+        try { await m2.snippetPackageSave({ id: p.id, name }); onSaved(); onClose(); } catch (x) { setErr(errMsg(x)); }
+      }}>
+        <Field label={t("name")}><input autoFocus required value={name} onChange={(e) => setName(e.target.value)} data-testid="package-name" /></Field>
+        {err && <p className="error">{err}</p>}
+        <div className="row"><button type="button" className="btn" onClick={onClose}>{t("cancel")}</button><span className="spacer" /><button className="btn primary">{t("save")}</button></div>
+      </form>
+    </Modal>
+  );
+}
+
+function DeletePackage({ p, count, onClose, onDone }: { p: SnippetPackage; count: number; onClose: () => void; onDone: () => void }) {
+  const { notify } = useStore();
+  const go = async (withSnippets: boolean) => {
+    try { await m2.snippetPackageDelete(p.id, withSnippets); onDone(); onClose(); } catch (x) { notify(errMsg(x), "err"); }
+  };
+  return (
+    <Modal title={`${t("delete")}: ${p.name}`} onClose={onClose}>
+      <p className="small">{count ? t("package_delete_desc", { n: count }) : t("confirm_delete", { name: p.name })}</p>
+      <div className="row">
+        <button type="button" className="btn" onClick={onClose}>{t("cancel")}</button>
+        <span className="spacer" />
+        {count > 0 && <button className="btn danger" onClick={() => go(true)} data-testid="package-delete-all">{t("package_delete_all", { n: count })}</button>}
+        <button className="btn primary" onClick={() => go(false)} data-testid="package-delete-keep">{count ? t("package_delete_keep") : t("delete")}</button>
+      </div>
     </Modal>
   );
 }
