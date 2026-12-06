@@ -58,7 +58,7 @@ wsl -d termeow-build -u builder -- bash /mnt/d/Document/Project/Termeow/apps/too
 ```
 
 Hasil: `target/release/bundle/{nsis,msi}` (Windows) dan `target-linux/release/bundle/{appimage,deb,rpm,flatpak}` (Linux).
-Flatpak membungkus deb yang sama (`tools/linux/flatpak/`), memakai runtime GNOME 47, update lewat
+Flatpak membungkus deb yang sama (`tools/linux/flatpak/`), memakai runtime GNOME 50 (naikkan bila runtime EOL), update lewat
 `flatpak update` (updater internal mati di dalam Flatpak), dan menjalankan shell lokal di host lewat
 `flatpak-spawn --host`.
 

@@ -16,5 +16,5 @@ su - builder -c 'command -v cargo >/dev/null || (curl -sSf https://sh.rustup.rs 
 su - builder -c 'command -v node >/dev/null || (curl -fsSL https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.xz -o /tmp/node.txz && mkdir -p ~/node && tar -xJf /tmp/node.txz -C ~/node --strip-components=1)'
 grep -q 'node/bin' /home/builder/.profile || echo 'export PATH="$HOME/node/bin:$HOME/.cargo/bin:$PATH"' >> /home/builder/.profile
 su - builder -c 'cargo --version; node --version'
-# Flatpak: runtime GNOME (WebKitGTK 4.1 sudah ada di runtime) untuk user builder
-su - builder -c 'flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo && flatpak install --user -y --noninteractive flathub org.gnome.Platform//47 org.gnome.Sdk//47 >/dev/null && flatpak list --user --runtime | head'
+# Flatpak: runtime GNOME 50 (WebKitGTK 4.1 sudah ada di runtime; samakan dengan runtime-version manifest) untuk user builder
+su - builder -c 'flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo && flatpak install --user -y --noninteractive flathub org.gnome.Platform//50 org.gnome.Sdk//50 >/dev/null && flatpak list --user --runtime | head'

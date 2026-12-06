@@ -2,9 +2,12 @@
 # Build: tools/linux/build-flatpak.sh (dipanggil build.sh bila flatpak-builder ada).
 app-id: id.meng.termeow
 runtime: org.gnome.Platform
-runtime-version: "47"
+runtime-version: "50"
 sdk: org.gnome.Sdk
 command: termeow
+# flatpak-builder 1.2 (Ubuntu 22.04) memanggil appstream-compose yang tidak ada lagi di SDK GNOME baru;
+# metainfo tetap divalidasi appstream-util di build-flatpak.sh
+appstream-compose: false
 finish-args:
   - --share=ipc
   - --share=network

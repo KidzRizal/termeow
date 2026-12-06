@@ -12,7 +12,9 @@ cd "$W"
 appstream-util validate-relax --nonet id.meng.termeow.metainfo.xml
 VER="$(dpkg-deb -f termeow.deb Version)"
 flatpak-builder --user --force-clean --disable-rofiles-fuse --repo=repo build id.meng.termeow.yml
+# build-bundle butuh fchmod (gagal langsung ke /mnt/<drive> di WSL): tulis lokal lalu salin
+NAME="Termeow_${VER}_x86_64.flatpak"
+flatpak build-bundle repo "$NAME" id.meng.termeow --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
 mkdir -p "$OUT"
-flatpak build-bundle repo "$OUT/Termeow_${VER}_x86_64.flatpak" id.meng.termeow \
-  --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+cp -f "$NAME" "$OUT/$NAME"
 ls -la "$OUT"

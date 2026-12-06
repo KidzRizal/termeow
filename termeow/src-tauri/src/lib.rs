@@ -53,7 +53,10 @@ pub fn run() {
             app.manage(deeplink::PendingLink(std::sync::Mutex::new(deeplink::from_args(std::env::args()))));
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
-                let _ = app.deep_link().register("termeow");
+                // Flatpak: handler sudah dideklarasikan di .desktop (xdg-mime tidak ada di sandbox)
+                if !std::path::Path::new("/.flatpak-info").exists() {
+                    let _ = app.deep_link().register("termeow");
+                }
             }
             app.manage(m2::PendingRestore(Default::default()));
             supervisor::start(app.handle().clone(), state.clone());
