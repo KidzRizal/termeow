@@ -102,6 +102,9 @@ fn config(app: &AppHandle) -> Result<(String, String), String> {
     if BUILD_DISABLED {
         return Err("Update dikelola oleh package manager".into());
     }
+    if std::path::Path::new("/.flatpak-info").exists() {
+        return Err("Update dikelola oleh Flatpak".into());
+    }
     let state = app.state::<std::sync::Arc<crate::commands::AppState>>();
     let p = policy(&state.paths.dir);
     if p.updates == Some(false) {

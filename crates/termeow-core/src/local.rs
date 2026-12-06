@@ -31,6 +31,52 @@ fn which(exe: &str) -> bool {
     std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file())).unwrap_or(false)
 }
 
+const TERM_ENV: [(&str, &str); 3] =
+    [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Termeow")];
+
+/// Berjalan di dalam sandbox Flatpak?
+fn in_flatpak() -> bool {
+    cfg!(target_os = "linux") && std::path::Path::new("/.flatpak-info").exists()
+}
+
+/// Shell login pengguna di host (Flatpak): baca dari passwd host, fallback bash.
+const HOST_LOGIN_SHELL: &str = r#"s="$(getent passwd "$(id -un)" | cut -d: -f7)"; exec "${s:-/bin/bash}" -l"#;
+
+/// Perintah shell lokal. `shell` = None berarti shell default.
+/// Di Flatpak shell dijalankan di host lewat `flatpak-spawn --host` (izin
+/// `--talk-name=org.freedesktop.Flatpak`), seperti terminal Flatpak lain; tanpa itu
+/// pengguna hanya mendapat shell sandbox tanpa tool sistemnya.
+fn shell_command(shell: Option<&str>, args: &[String], cwd: Option<&std::path::Path>, flatpak: bool) -> CommandBuilder {
+    if flatpak {
+        let mut cmd = CommandBuilder::new("flatpak-spawn");
+        cmd.args(["--host", "--watch-bus"]);
+        if let Some(c) = cwd {
+            cmd.arg(format!("--directory={}", c.display()));
+        }
+        for (k, v) in TERM_ENV {
+            cmd.arg(format!("--env={k}={v}"));
+        }
+        match shell {
+            Some(sh) => {
+                cmd.arg(sh);
+                cmd.args(args);
+            }
+            None => cmd.args(["sh", "-c", HOST_LOGIN_SHELL]),
+        }
+        return cmd;
+    }
+    let shell = shell.map(str::to_owned).unwrap_or_else(default_shell);
+    let mut cmd = CommandBuilder::new(&shell);
+    cmd.args(args);
+    for (k, v) in TERM_ENV {
+        cmd.env(k, v);
+    }
+    if let Some(c) = cwd {
+        cmd.cwd(c);
+    }
+    cmd
+}
+
 fn psize(s: &PtySize) -> PPtySize {
     PPtySize { rows: s.rows.max(1), cols: s.cols.max(1), pixel_width: 0, pixel_height: 0 }
 }
@@ -42,7 +88,13 @@ pub(crate) async fn run_session(
     size: PtySize,
     mut input: mpsc::UnboundedReceiver<SessionInput>,
 ) {
-    let shell = target.shell.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(default_shell);
+    let explicit = target.shell.clone().filter(|s| !s.trim().is_empty());
+    let flatpak = in_flatpak();
+    let shell = match (&explicit, flatpak) {
+        (Some(s), _) => s.clone(),
+        (None, true) => "shell login host".to_owned(),
+        (None, false) => default_shell(),
+    };
     let pty = native_pty_system();
     let pair = match pty.openpty(psize(&size)) {
         Ok(p) => p,
@@ -55,19 +107,13 @@ pub(crate) async fn run_session(
             return;
         }
     };
-    let mut cmd = CommandBuilder::new(&shell);
-    cmd.args(&target.args);
-    cmd.env("TERM", "xterm-256color");
-    cmd.env("COLORTERM", "truecolor");
-    cmd.env("TERM_PROGRAM", "Termeow");
     let cwd = target
         .cwd
         .clone()
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(Into::into));
-    if let Some(c) = cwd.filter(|c| c.is_dir()) {
-        cmd.cwd(c);
-    }
+        .or_else(|| std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(Into::into))
+        .filter(|c| c.is_dir());
+    let cmd = shell_command(explicit.as_deref(), &target.args, cwd.as_deref(), flatpak);
     let mut child = match pair.slave.spawn_command(cmd) {
         Ok(c) => c,
         Err(e) => {
@@ -208,5 +254,37 @@ pub(crate) async fn run_session(
             },
             _ = done_rx.recv() => return,
         }
+    }
+}
+
+#[cfg(test)]
+mod shell_tests {
+    use super::*;
+
+    fn argv(c: &CommandBuilder) -> Vec<String> {
+        c.get_argv().iter().map(|a| a.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn flatpak_runs_host_shell() {
+        let d = std::env::temp_dir();
+        let c = shell_command(None, &[], Some(&d), true);
+        let v = argv(&c);
+        assert_eq!(&v[..3], ["flatpak-spawn", "--host", "--watch-bus"]);
+        assert!(v.contains(&format!("--directory={}", d.display())));
+        assert!(v.contains(&"--env=TERM=xterm-256color".to_string()));
+        assert_eq!(&v[v.len() - 3..v.len() - 1], ["sh", "-c"]);
+
+        let c = shell_command(Some("/usr/bin/zsh"), &["-i".into()], None, true);
+        let v = argv(&c);
+        assert_eq!(&v[v.len() - 2..], ["/usr/bin/zsh", "-i"]);
+        assert!(!v.iter().any(|a| a.starts_with("--directory")));
+    }
+
+    #[test]
+    fn native_runs_shell_directly() {
+        let c = shell_command(Some("myshell"), &["-x".into()], None, false);
+        assert_eq!(argv(&c), ["myshell", "-x"]);
+        assert_eq!(c.get_env("TERM").map(|v| v.to_string_lossy().into_owned()).as_deref(), Some("xterm-256color"));
     }
 }

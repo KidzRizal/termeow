@@ -1,0 +1,53 @@
+# Flatpak Termeow: membungkus hasil build deb (binary sudah dikompilasi di build.sh).
+# Build: tools/linux/build-flatpak.sh (dipanggil build.sh bila flatpak-builder ada).
+app-id: id.meng.termeow
+runtime: org.gnome.Platform
+runtime-version: "47"
+sdk: org.gnome.Sdk
+command: termeow
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # vault & pengaturan di ~/.local/share/id.meng.termeow (dipetakan ke data dir sandbox)
+  # akses ~/.ssh (config, kunci untuk impor) hanya-baca
+  - --filesystem=~/.ssh:ro
+  # unduhan/unggahan SFTP & backup lewat dialog (portal) + folder Unduhan
+  - --filesystem=xdg-download
+  # mode Standard: Secret Service
+  - --talk-name=org.freedesktop.secrets
+  # lock saat layar terkunci
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --talk-name=org.gnome.ScreenSaver
+  - --system-talk-name=org.freedesktop.login1
+  # terminal lokal menjalankan shell host (flatpak-spawn --host)
+  - --talk-name=org.freedesktop.Flatpak
+  # ssh-agent pengguna
+  - --socket=ssh-auth
+modules:
+  - name: termeow
+    buildsystem: simple
+    sources:
+      - type: file
+        path: termeow.deb
+      - type: file
+        path: id.meng.termeow.metainfo.xml
+    build-commands:
+      - ar x termeow.deb
+      - tar -xf data.tar.* -C .
+      - install -Dm755 usr/bin/termeow /app/bin/termeow
+      - install -Dm755 usr/bin/termeow-core /app/bin/termeow-core
+      - |
+        for s in 32x32 128x128 256x256@2; do
+          f=$(ls usr/share/icons/hicolor/$s/apps/*.png 2>/dev/null | head -1) || true
+          [ -n "$f" ] || continue
+          d=${s%@2}; [ "$s" = "256x256@2" ] && d=256x256
+          install -Dm644 "$f" /app/share/icons/hicolor/$d/apps/id.meng.termeow.png
+        done
+      - |
+        f=$(ls usr/share/applications/*.desktop | head -1)
+        sed -e 's/^Icon=.*/Icon=id.meng.termeow/' -e 's/^Exec=.*/Exec=termeow %u/' "$f" > id.meng.termeow.desktop
+        install -Dm644 id.meng.termeow.desktop /app/share/applications/id.meng.termeow.desktop
+      - install -Dm644 id.meng.termeow.metainfo.xml /app/share/metainfo/id.meng.termeow.metainfo.xml

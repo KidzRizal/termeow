@@ -59,6 +59,7 @@
     "license": "Apache-2.0 OR MIT",
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "signCommand": { "cmd": "powershell", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "../../tools/release/sign.ps1", "%1"] },
       "nsis": { "installMode": "currentUser", "languages": ["English", "Indonesian"] }
     }
   }
