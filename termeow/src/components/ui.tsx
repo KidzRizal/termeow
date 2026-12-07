@@ -72,6 +72,7 @@ export function Icon({ name }: { name: string }) {
     edit: <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />,
     trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,
     menu: <path d="M4 6h16M4 12h16M4 18h16" />,
+    grid: <><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></>,
     search: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></>,
     pin: <path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7" />,
     snippet: <><path d="M8 6l-5 6 5 6M16 6l5 6-5 6" /><path d="M14 4l-4 16" /></>,

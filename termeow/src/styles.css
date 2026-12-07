@@ -255,3 +255,41 @@ textarea.mono { font-family: var(--mono, monospace); font-size: 12px; }
 .update-banner { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 10px; padding: 8px 12px; max-width: min(760px, 92vw); background: var(--bg-2); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
 .update-banner details pre { max-height: 160px; overflow: auto; white-space: pre-wrap; margin: 6px 0 0; }
 .update-banner .warn { color: var(--accent); }
+
+/* ---------- dashboard host (kartu ala Termius) ---------- */
+.dash { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg); }
+.workspace.with-dash { flex: none; }
+.dash-search { display: flex; align-items: center; gap: 8px; margin: 14px 18px 8px; padding: 4px 4px 4px 12px; background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; color: var(--fg-dim); }
+.dash-search:focus-within { border-color: var(--focus); }
+.dash-search input { border: none; background: transparent; padding: 8px 0; font-size: 14px; }
+.dash-toolbar { display: flex; align-items: center; gap: 6px; padding: 0 18px 8px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.dash-toolbar .chip-select { margin-right: 4px; }
+.dash-body { flex: 1; overflow: auto; padding: 6px 18px 24px; min-height: 0; }
+.dash-crumbs { margin: 10px 0 0; font-size: 12.5px; }
+.crumb { background: none; border: none; padding: 2px 4px; border-radius: 4px; cursor: pointer; color: var(--fg-dim); }
+.crumb:hover { background: var(--bg-3); color: var(--fg); }
+.crumb.on { color: var(--fg); font-weight: 600; }
+.dash-h { font-size: 14px; margin: 16px 0 10px; font-weight: 600; }
+.dash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.dash-list { display: flex; flex-direction: column; gap: 4px; }
+.dash-card { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px; background: var(--bg-2); border: 1px solid transparent; border-radius: 10px; cursor: pointer; min-width: 0; user-select: none; }
+.dash-list .dash-card { padding: 8px 12px; }
+.dash-card:hover, .dash-card:focus { border-color: var(--border); background: var(--bg-3); outline: none; }
+.dash-card:focus-visible { border-color: var(--focus); }
+.dash-ico { width: 38px; height: 38px; border-radius: 9px; flex: none; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px; color: #fff; text-shadow: 0 1px 2px #0005; }
+.dash-list .dash-ico { width: 30px; height: 30px; font-size: 13px; border-radius: 7px; }
+.dash-ico.group { background: color-mix(in srgb, var(--focus) 35%, var(--bg-3)); }
+.dash-text { flex: 1; min-width: 0; }
+.dash-name { font-weight: 600; display: flex; gap: 4px; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dash-name .icon { width: 13px; color: var(--accent); }
+.dash-sub { font-size: 12px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dash-actions { display: none; gap: 0; background: var(--bg-3); border-radius: 6px; }
+.dash-grid .dash-actions { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); }
+.dash-card:hover .dash-actions, .dash-card:focus-within .dash-actions { display: flex; }
+.dash-quick { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 12px; padding: 10px 12px; background: color-mix(in srgb, var(--accent) 10%, var(--bg-2)); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 10px; cursor: pointer; text-align: left; }
+.dash-quick code { color: var(--accent); }
+.dash-quick .small { margin-left: auto; }
+.home-tab { gap: 6px; }
+.home-tab .icon { width: 15px; height: 15px; }
+.dash-toolbar .chip-select { background: var(--bg-3); border-color: var(--border); border-radius: var(--radius); padding: 4px 8px; }
+.dash-search input, .dash-search input:focus, .dash-search input:focus-visible { outline: none; border: none; padding-left: 2px; }

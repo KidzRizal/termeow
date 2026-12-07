@@ -22,7 +22,12 @@ export function NavRail({ onLock }: { onLock: () => void }) {
       <img className="rail-logo" src="/icon.png" alt="Termeow" width={30} height={30} />
       {items.map((i) => (
         <button key={i.v} className={`rail-btn ${view === i.v && sidebarOpen ? "on" : ""}`} title={i.label} aria-label={i.label}
-          onClick={() => (view === i.v ? useStore.setState({ sidebarOpen: !sidebarOpen }) : setView(i.v))}>
+          onClick={() => {
+            const s = useStore.getState();
+            // Host: tampilkan dashboard bila tidak ada tab; selain itu toggle sidebar seperti biasa
+            if (i.v === "hosts" && (s.dashboard || !s.tabs.length)) return setView("hosts");
+            if (view === i.v) useStore.setState({ sidebarOpen: !sidebarOpen }); else setView(i.v);
+          }}>
           <Icon name={i.icon} />
         </button>
       ))}

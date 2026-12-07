@@ -56,6 +56,8 @@ interface State {
   view: View;
   sidebarOpen: boolean;
   paletteOpen: boolean;
+  /** dashboard host tampil di area utama (tab tetap hidup di belakang) */
+  dashboard: boolean;
   toast: { text: string; kind: "ok" | "err" } | null;
   transfers: Transfer[];
   forwards: Record<string, ForwardRun>;
@@ -97,6 +99,7 @@ export const useStore = create<State>((set, get) => ({
   view: "hosts",
   sidebarOpen: true,
   paletteOpen: false,
+  dashboard: true,
   toast: null,
   transfers: [],
   forwards: {},
@@ -115,6 +118,7 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({
       tabs: [...s.tabs, tab],
       activeTab: tab.id,
+      dashboard: false,
       panes: { ...s.panes, [paneId]: { ...pane, id: paneId, sid: null, status: "connecting" } },
     }));
     return paneId;
@@ -148,7 +152,7 @@ export const useStore = create<State>((set, get) => ({
       const tabs = s.tabs.filter((t) => t.id !== tab.id);
       const idx = s.tabs.findIndex((t) => t.id === tab.id);
       const next = s.activeTab === tab.id ? (tabs[Math.min(idx, tabs.length - 1)]?.id ?? null) : s.activeTab;
-      return set({ panes, tabs, activeTab: next });
+      return set({ panes, tabs, activeTab: next, dashboard: s.dashboard || tabs.length === 0 });
     }
     const focused = tab.focused === paneId ? leaves(root)[0] : tab.focused;
     set({ panes, tabs: s.tabs.map((t) => (t.id === tab.id ? { ...t, root, focused } : t)) });
@@ -159,7 +163,7 @@ export const useStore = create<State>((set, get) => ({
   },
   focusPane: (tabId, paneId) =>
     set((s) => ({ tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, focused: paneId } : t)) })),
-  setActiveTab: (id) => set({ activeTab: id }),
+  setActiveTab: (id) => set({ activeTab: id, dashboard: false }),
   updatePane: (paneId, p) => {
     set((s) => (s.panes[paneId] ? { panes: { ...s.panes, [paneId]: { ...s.panes[paneId], ...p } } } : {}));
     // sid baru ditempel: terapkan event status yang tiba lebih dulu
@@ -184,7 +188,7 @@ export const useStore = create<State>((set, get) => ({
   pushPrompt: (p) => set((s) => ({ prompts: [...s.prompts, p] })),
   popPrompt: (promptId) => set((s) => ({ prompts: s.prompts.filter((p) => p.promptId !== promptId) })),
   dropPromptsFor: (sid) => set((s) => ({ prompts: s.prompts.filter((p) => p.sid !== sid) })),
-  resetSessions: () => set({ data: empty, prompts: [] }),
+  resetSessions: () => set({ data: empty, prompts: [], dashboard: true }),
   deferred: new Map(),
   deferEvent: (e) => {
     const d = get().deferred;

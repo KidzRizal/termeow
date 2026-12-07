@@ -276,6 +276,16 @@ const id = {
   update_sessions_active: "Masih ada sesi aktif; sesi akan terputus.",
   update_restart_anyway: "Tetap restart",
   later: "Nanti",
+  dashboard: "Dashboard host",
+  dash_search_ph: "Cari host atau ssh user@hostname…",
+  dash_groups: "Grup",
+  dash_n_hosts: "{n} host",
+  dash_results: "Hasil pencarian ({n})",
+  dash_no_match: "Tidak ada host yang cocok.",
+  dash_empty_group: "Grup ini belum berisi host.",
+  dash_all_tags: "Semua tag",
+  dash_grid: "Tampilan kartu",
+  dash_list: "Tampilan daftar",
 };
 type Dict = typeof id;
 const en: Dict = {
@@ -377,6 +387,9 @@ const en: Dict = {
   update_error: "Update check failed: {msg}", update_notes: "Release notes", update_restart: "Restart to update",
   update_on_exit: "Install on exit", update_sessions_active: "Sessions are still active and will be disconnected.",
   update_restart_anyway: "Restart anyway", later: "Later",
+  dashboard: "Host dashboard", dash_search_ph: "Find a host or ssh user@hostname…", dash_groups: "Groups",
+  dash_n_hosts: "{n} hosts", dash_results: "Search results ({n})", dash_no_match: "No matching hosts.",
+  dash_empty_group: "This group has no hosts yet.", dash_all_tags: "All tags", dash_grid: "Card view", dash_list: "List view",
 };
 
 export type Key = keyof Dict;

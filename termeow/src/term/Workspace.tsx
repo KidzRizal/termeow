@@ -74,10 +74,14 @@ export function Workspace({ onNewTab }: { onNewTab: () => void }) {
   const activeTab = useStore((s) => s.activeTab);
   const panes = useStore((s) => s.panes);
   const st = useStore();
-  const active = tabs.find((x) => x.id === activeTab);
+  const dashboard = useStore((s) => s.dashboard);
+  const active = dashboard ? undefined : tabs.find((x) => x.id === activeTab);
   return (
-    <div className="workspace">
+    <div className={`workspace ${dashboard ? "with-dash" : ""}`}>
       <div className="tabbar" role="tablist">
+        <div role="tab" aria-selected={dashboard} className={`tab home-tab ${dashboard ? "active" : ""}`} onClick={() => useStore.setState({ dashboard: true })} title={`${t("dashboard")} (Ctrl+Shift+H)`}>
+          <Icon name="grid" /><span className="tab-title">{t("hosts")}</span>
+        </div>
         {tabs.map((tab) => {
           const ls = leaves(tab.root);
           const fp = panes[tab.focused] ?? panes[ls[0]];
@@ -86,7 +90,7 @@ export function Workspace({ onNewTab }: { onNewTab: () => void }) {
               key={tab.id}
               role="tab"
               aria-selected={tab.id === activeTab}
-              className={`tab ${tab.id === activeTab ? "active" : ""}`}
+              className={`tab ${tab.id === activeTab && !dashboard ? "active" : ""}`}
               onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); st.closeTab(tab.id); } }}
               onClick={() => st.setActiveTab(tab.id)}
               title={fp?.title}
@@ -115,10 +119,10 @@ export function Workspace({ onNewTab }: { onNewTab: () => void }) {
           </div>
         )}
       </div>
-      <div className="tab-bodies">
+      <div className="tab-bodies" style={dashboard ? { display: "none" } : undefined}>
         {tabs.map((tab) => (
           <div key={tab.id} className="tab-body" style={{ display: tab.id === activeTab ? "flex" : "none" }}>
-            <TabPanes tab={tab} active={tab.id === activeTab} />
+            <TabPanes tab={tab} active={tab.id === activeTab && !dashboard} />
           </div>
         ))}
       </div>

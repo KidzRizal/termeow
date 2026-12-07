@@ -15,8 +15,9 @@ import { m2 } from "./api";
 import { PromptDialog } from "./components/PromptDialog";
 import { DeepLinkDialog } from "./components/DeepLinkDialog";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { Dashboard } from "./components/Dashboard";
 import { transferError, updateRate } from "./lib/rate";
-import { Icon, Modal } from "./components/ui";
+import { Modal } from "./components/ui";
 
 type Phase = "loading" | "create" | "locked" | "recovery" | "ready";
 
@@ -189,6 +190,7 @@ export function App() {
       else if (cs && e.code === "KeyB") s.toggleBroadcast();
       else if (cs && e.code === "KeyW" && tab) s.closePane(tab.focused);
       else if (cs && e.code === "KeyS") s.setView("snippets");
+      else if (cs && e.code === "KeyH") useStore.setState({ dashboard: !s.dashboard || !s.tabs.length });
       else if (e.ctrlKey && (e.code === "Tab" || e.code === "PageDown" || e.code === "PageUp") && s.tabs.length) {
         const i = s.tabs.findIndex((x) => x.id === s.activeTab);
         const d = e.code === "PageUp" || (e.code === "Tab" && e.shiftKey) ? -1 : 1;
@@ -218,12 +220,13 @@ export function App() {
   return (
     <div className="app">
       <NavRail onLock={lock} />
-      {st.sidebarOpen && <aside className="sidebar">{panel}</aside>}
+      {st.sidebarOpen && !(st.view === "hosts" && (st.dashboard || !st.tabs.length)) && <aside className="sidebar">{panel}</aside>}
       <main className="main">
-        {st.tabs.length ? (
+        {st.tabs.length > 0 && (
           <Workspace onNewTab={() => useStore.setState({ paletteOpen: true })} />
-        ) : (
-          <Home onLocal={openLocal} onNewHost={() => { st.setView("hosts"); setTimeout(() => (document.querySelector("[data-testid=new-host]") as HTMLButtonElement | null)?.click(), 0); }} />
+        )}
+        {(st.dashboard || !st.tabs.length) && (
+          <Dashboard onConnect={connectHost} onSftp={openSftp} onLocal={openLocal} onQuick={quick} />
         )}
         <StatusBar />
       </main>
@@ -232,23 +235,6 @@ export function App() {
       {st.prompts[0] && <PromptDialog key={st.prompts[0].promptId} p={st.prompts[0]} />}
       {st.paletteOpen && <Palette onClose={() => useStore.setState({ paletteOpen: false })} onHost={connectHost} onLocal={openLocal} onQuick={quick} onLock={lock} />}
       {st.toast && <div className={`toast ${st.toast.kind}`} role="status">{st.toast.text}</div>}
-    </div>
-  );
-}
-
-function Home({ onLocal, onNewHost }: { onLocal: () => void; onNewHost: () => void }) {
-  return (
-    <div className="home">
-      <img src="/icon.png" alt="" width={96} height={96} />
-      <h1>Termeow</h1>
-      <p className="dim">{t("app_tagline")}</p>
-      <div className="row center">
-        <button className="btn primary" onClick={onNewHost}><Icon name="plus" /> {t("new_host")}</button>
-        <button className="btn" onClick={onLocal}><Icon name="terminal" /> {t("local_terminal")}</button>
-      </div>
-      <p className="dim small kbd-hints">
-        <kbd>Ctrl</kbd>+<kbd>K</kbd> palette · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>/<kbd>E</kbd> split · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> {t("find").replace("…", "")} · <kbd>Ctrl</kbd>+<kbd>L</kbd> {t("lock").toLowerCase()}
-      </p>
     </div>
   );
 }
@@ -276,6 +262,7 @@ function Palette({ onClose, onHost, onLocal, onQuick, onLock }: { onClose: () =>
   const [sel, setSel] = useState(0);
   const items = useMemo(() => {
     const cmds: { label: string; hint?: string; run: () => void }[] = [
+      { label: t("dashboard"), hint: "Ctrl+Shift+H", run: () => useStore.setState({ dashboard: true }) },
       { label: t("local_terminal"), hint: ">_", run: onLocal },
       { label: t("split_right"), hint: "Ctrl+Shift+D", run: () => st.splitPane("row") },
       { label: t("split_down"), hint: "Ctrl+Shift+E", run: () => st.splitPane("col") },
