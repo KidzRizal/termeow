@@ -286,6 +286,8 @@ const id = {
   dash_all_tags: "Semua tag",
   dash_grid: "Tampilan kartu",
   dash_list: "Tampilan daftar",
+  font_hint: "Nerd Font otomatis dipakai sebagai cadangan untuk ikon prompt",
+  shell_system_default: "Default sistem ({shell})",
 };
 type Dict = typeof id;
 const en: Dict = {
@@ -390,6 +392,7 @@ const en: Dict = {
   dashboard: "Host dashboard", dash_search_ph: "Find a host or ssh user@hostname…", dash_groups: "Groups",
   dash_n_hosts: "{n} hosts", dash_results: "Search results ({n})", dash_no_match: "No matching hosts.",
   dash_empty_group: "This group has no hosts yet.", dash_all_tags: "All tags", dash_grid: "Card view", dash_list: "List view",
+  font_hint: "Nerd Fonts are used automatically as fallback for prompt icons", shell_system_default: "System default ({shell})",
 };
 
 export type Key = keyof Dict;

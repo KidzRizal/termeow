@@ -26,6 +26,63 @@ pub fn default_shell() -> String {
     }
 }
 
+/// Shell yang terpasang di sistem (untuk pilihan di UI). Linux: /etc/shells.
+pub fn available_shells() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    #[cfg(windows)]
+    {
+        for cand in ["pwsh.exe", "powershell.exe", "cmd.exe"] {
+            if which(cand) {
+                out.push(cand.to_owned());
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        const SKIP: [&str; 5] = ["rbash", "git-shell", "nologin", "systemd-home-fallback-shell", "false"];
+        let mut seen = std::collections::HashSet::new();
+        let list = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+        for line in list.lines().map(str::trim).filter(|l| l.starts_with('/')) {
+            let p = std::path::Path::new(line);
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if SKIP.contains(&name) || !p.is_file() {
+                continue;
+            }
+            // /bin -> /usr/bin (symlink) dihitung sekali
+            let canon = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            if seen.insert(canon) {
+                out.push(line.to_owned());
+            }
+        }
+        // utamakan /usr/bin/x daripada /bin/x bila keduanya terdaftar
+        out.sort_by_key(|s| (!s.starts_with("/usr/"), s.clone()));
+        let def = default_shell();
+        if !out.iter().any(|s| same_file(s, &def)) {
+            out.insert(0, def);
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn same_file(a: &str, b: &str) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// Path absolut shell (cari di PATH bila hanya nama), untuk env `SHELL`.
+#[cfg(not(windows))]
+fn resolve_shell(shell: &str) -> Option<String> {
+    if shell.contains('/') {
+        return Some(shell.to_owned());
+    }
+    std::env::var_os("PATH").and_then(|p| {
+        std::env::split_paths(&p).map(|d| d.join(shell)).find(|f| f.is_file()).map(|f| f.display().to_string())
+    })
+}
+
 #[cfg(windows)]
 fn which(exe: &str) -> bool {
     std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file())).unwrap_or(false)
@@ -70,6 +127,22 @@ fn shell_command(shell: Option<&str>, args: &[String], cwd: Option<&std::path::P
     cmd.args(args);
     for (k, v) in TERM_ENV {
         cmd.env(k, v);
+    }
+    #[cfg(not(windows))]
+    {
+        // program di dalam shell (fetch, editor, tmux) membaca $SHELL: samakan dengan shell yang dipakai
+        if let Some(p) = resolve_shell(&shell) {
+            cmd.env("SHELL", p);
+        }
+        // app desktop kadang tanpa locale -> prompt/ikon Unicode rusak
+        let utf8 = ["LC_ALL", "LC_CTYPE", "LANG"]
+            .iter()
+            .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+            .map(|v| v.to_ascii_lowercase().replace('-', "").contains("utf8"))
+            .unwrap_or(false);
+        if !utf8 {
+            cmd.env("LANG", "C.UTF-8");
+        }
     }
     if let Some(c) = cwd {
         cmd.cwd(c);
@@ -286,5 +359,25 @@ mod shell_tests {
         let c = shell_command(Some("myshell"), &["-x".into()], None, false);
         assert_eq!(argv(&c), ["myshell", "-x"]);
         assert_eq!(c.get_env("TERM").map(|v| v.to_string_lossy().into_owned()).as_deref(), Some("xterm-256color"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn native_sets_shell_env() {
+        let c = shell_command(Some("/usr/bin/fish"), &[], None, false);
+        assert_eq!(c.get_env("SHELL").map(|v| v.to_string_lossy().into_owned()).as_deref(), Some("/usr/bin/fish"));
+        let c = shell_command(Some("sh"), &[], None, false);
+        assert!(c.get_env("SHELL").map(|v| v.to_string_lossy().ends_with("/sh")).unwrap_or(false));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn shells_listed_and_unique() {
+        let s = available_shells();
+        assert!(!s.is_empty());
+        let mut c: Vec<_> = s.iter().map(|x| std::fs::canonicalize(x).unwrap_or_else(|_| x.into())).collect();
+        c.sort();
+        c.dedup();
+        assert_eq!(c.len(), s.len());
     }
 }

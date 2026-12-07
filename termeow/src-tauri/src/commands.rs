@@ -174,6 +174,7 @@ pub fn app_info(state: S<'_>) -> AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         core_mode: state.core_mode.lock().unwrap().clone(),
         default_shell: termeow_core::default_shell(),
+        shells: termeow_core::available_shells(),
         os: std::env::consts::OS,
     }
 }

@@ -86,7 +86,7 @@ export interface VaultStatus {
   data_dir: string;
 }
 export interface RecoveryChallenge { words: string[]; confirm_indices: [number, number, number] }
-export interface AppInfo { version: string; core_mode: string; default_shell: string; os: string }
+export interface AppInfo { version: string; core_mode: string; default_shell: string; shells: string[]; os: string }
 export interface AppError { code: string; message: string }
 export interface Opened { sid: number; title: string }
 

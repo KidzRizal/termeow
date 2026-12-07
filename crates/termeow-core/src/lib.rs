@@ -16,7 +16,7 @@ mod ssh;
 pub use forward::socks5_handshake;
 pub use sftp::{join_remote, safe_local_join};
 
-pub use local::default_shell;
+pub use local::{available_shells, default_shell};
 
 use ctx::Ctx;
 use std::collections::HashMap;

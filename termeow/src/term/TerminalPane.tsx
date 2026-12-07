@@ -7,6 +7,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { api, errMsg } from "../api";
 import { useStore, type Pane } from "../store";
 import { themeById } from "../lib/themes";
+import { termFontStack } from "../lib/fonts";
 import { t } from "../lib/i18n";
 import { attach, detach } from "./registry";
 import { leaves } from "../lib/layout";
@@ -30,7 +31,10 @@ function sendInput(paneId: string, data: string) {
   const targets = tab?.broadcast ? leaves(tab.root) : [paneId];
   for (const id of targets) {
     const sid = s.panes[id]?.sid;
-    if (sid != null && s.panes[id].status === "ready") api.write(sid, data).catch(() => {});
+    // "connecting" juga dikirim: balasan query terminal (DA1/DSR dari fish, vim) bisa muncul
+    // sebelum event ready tiba; bila dibuang shell menunggu hingga timeout.
+    const st = s.panes[id]?.status;
+    if (sid != null && (st === "ready" || st === "connecting")) api.write(sid, data).catch(() => {});
   }
 }
 
@@ -54,12 +58,16 @@ export function TerminalPane({ pane, tabId, active, focused }: { pane: Pane; tab
     const st = useStore.getState().settings;
     const term = new Terminal({
       allowProposedApi: true,
-      fontFamily: st?.font_family ?? "Cascadia Mono, Consolas, monospace",
+      fontFamily: termFontStack(st?.font_family),
       fontSize: st?.font_size ?? 14,
       scrollback: st?.scrollback ?? 10000,
       cursorBlink: st?.cursor_blink ?? true,
       theme: themeById(st?.theme ?? "meow-dark").term,
       macOptionIsMeta: true,
+      // glyph Nerd Font/powerline yang lebih lebar dari sel tidak menimpa karakter sebelah
+      rescaleOverlappingGlyphs: true,
+      customGlyphs: true,
+      drawBoldTextInBrightColors: false,
       rightClickSelectsWord: true,
       screenReaderMode: false,
     });
@@ -76,6 +84,18 @@ export function TerminalPane({ pane, tabId, active, focused }: { pane: Pane; tab
     fitRef.current = fit;
     searchRef.current = search;
     try { fit.fit(); } catch { /* belum terlihat */ }
+    // Font web/sistem bisa selesai dimuat setelah xterm mengukur sel -> ukur ulang agar kolom tidak geser.
+    const remeasure = () => {
+      if (!termRef.current) return;
+      const f = term.options.fontFamily;
+      term.options.fontFamily = f + " ";
+      term.options.fontFamily = f;
+      try { fit.fit(); } catch { /* */ }
+    };
+    const fontSize = st?.font_size ?? 14;
+    Promise.all(termFontStack(st?.font_family).split(",").slice(0, 3).map((f) => document.fonts.load(`${fontSize}px ${f.trim()}`).catch(() => null)))
+      .then(remeasure);
+    document.fonts.addEventListener?.("loadingdone", remeasure);
 
     term.onData((d) => sendInput(pane.id, d));
     term.onBinary((d) => sendInput(pane.id, d));
@@ -136,6 +156,7 @@ export function TerminalPane({ pane, tabId, active, focused }: { pane: Pane; tab
 
     return () => {
       host.current?.removeEventListener("contextmenu", ctx);
+      document.fonts.removeEventListener?.("loadingdone", remeasure);
       term.dispose();
       termRef.current = null;
     };
@@ -149,7 +170,8 @@ export function TerminalPane({ pane, tabId, active, focused }: { pane: Pane; tab
     let mySid: number | null = null;
     const label = pane.title;
     if (attempt > 0) term.write(`\r\n\x1b[2m— ${t("reconnect")} —\x1b[0m\r\n`);
-    term.write(`\x1b[38;5;215m${t("connecting", { name: label })}\x1b[0m\r\n`);
+    // terminal lokal: langsung tampilkan shell tanpa baris status (seperti emulator terminal biasa)
+    if (pane.origin.kind !== "local") term.write(`\x1b[38;5;215m${t("connecting", { name: label })}\x1b[0m\r\n`);
     updatePane(pane.id, { status: "connecting", message: undefined, sid: null, lost: false, wasReady: false });
     openFor(pane, term.cols, term.rows)
       .then((o) => {
@@ -158,9 +180,10 @@ export function TerminalPane({ pane, tabId, active, focused }: { pane: Pane; tab
           return;
         }
         mySid = o.sid;
-        attach(o.sid, term);
+        // sid dipasang dulu: output awal yang di-flush attach() bisa memicu balasan query (DA1) via onData
         updatePane(pane.id, { title: pane.title || o.title });
         updatePane(pane.id, { sid: o.sid });
+        attach(o.sid, term);
       })
       .catch((e) => {
         term.write(`\x1b[31m${errMsg(e)}\x1b[0m\r\n`);
@@ -180,7 +203,7 @@ export function TerminalPane({ pane, tabId, active, focused }: { pane: Pane; tab
   useEffect(() => {
     const term = termRef.current;
     if (!term || !settings) return;
-    term.options.fontFamily = settings.font_family;
+    term.options.fontFamily = termFontStack(settings.font_family);
     term.options.fontSize = settings.font_size;
     term.options.cursorBlink = settings.cursor_blink;
     term.options.scrollback = settings.scrollback;

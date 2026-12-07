@@ -8,6 +8,7 @@ import { LANGS, setLang, t } from "../lib/i18n";
 import { applyUiTheme, THEMES, themeById } from "../lib/themes";
 import { copyText, Field, Icon, Modal, PasswordInput } from "./ui";
 import { RecoveryFlow } from "./VaultScreens";
+import { FONT_SUGGESTIONS } from "../lib/fonts";
 
 export function KeysPanel() {
   const { data, refresh, notify } = useStore();
@@ -317,7 +318,10 @@ export function SettingsPanel({ info, dataDir, status, onStatus }: { info: AppIn
             {THEMES.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </select>
         </Field>
-        <Field label={t("font_family")}><input value={s.font_family} onChange={(e) => setS({ ...s, font_family: e.target.value })} onBlur={() => update({})} /></Field>
+        <Field label={t("font_family")} hint={t("font_hint")}>
+          <input list="termeow-fonts" value={s.font_family} onChange={(e) => setS({ ...s, font_family: e.target.value })} onBlur={() => update({})} spellCheck={false} />
+          <datalist id="termeow-fonts">{FONT_SUGGESTIONS.map((f) => <option key={f} value={f} />)}</datalist>
+        </Field>
         <Field label={t("font_size")}><input type="number" min={8} max={40} value={s.font_size} onChange={(e) => update({ font_size: Number(e.target.value) || 14 })} /></Field>
         <h3 className="section-title">{t("terminal")}</h3>
         <Field label={t("scrollback")}><input type="number" min={1000} max={200000} step={1000} value={s.scrollback} onChange={(e) => setS({ ...s, scrollback: Number(e.target.value) })} onBlur={() => update({})} /></Field>
@@ -325,7 +329,15 @@ export function SettingsPanel({ info, dataDir, status, onStatus }: { info: AppIn
         <label className="check"><input type="checkbox" checked={s.copy_on_select} onChange={(e) => update({ copy_on_select: e.target.checked })} /> {t("copy_on_select")}</label>
         <label className="check"><input type="checkbox" checked={s.confirm_multiline_paste} onChange={(e) => update({ confirm_multiline_paste: e.target.checked })} /> {t("confirm_paste")}</label>
         <Field label={t("default_shell")} hint={info?.default_shell}>
-          <input value={s.default_local_shell ?? ""} placeholder={info?.default_shell} onChange={(e) => setS({ ...s, default_local_shell: e.target.value || null })} onBlur={() => update({})} />
+          {info?.shells?.length ? (
+            <select value={s.default_local_shell ?? ""} onChange={(e) => update({ default_local_shell: e.target.value || null })} data-testid="shell-select">
+              <option value="">{t("shell_system_default", { shell: info.default_shell })}</option>
+              {info.shells.map((sh) => <option key={sh} value={sh}>{sh}</option>)}
+              {s.default_local_shell && !info.shells.includes(s.default_local_shell) && <option value={s.default_local_shell}>{s.default_local_shell}</option>}
+            </select>
+          ) : (
+            <input value={s.default_local_shell ?? ""} placeholder={info?.default_shell} onChange={(e) => setS({ ...s, default_local_shell: e.target.value || null })} onBlur={() => update({})} />
+          )}
         </Field>
         <h3 className="section-title">{t("security")}</h3>
         <Field label={t("mode_current")} hint={status?.store_available ? undefined : t("mode_unavailable")}>

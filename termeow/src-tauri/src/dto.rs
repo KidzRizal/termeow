@@ -200,6 +200,7 @@ pub struct AppInfo {
     pub version: &'static str,
     pub core_mode: String,
     pub default_shell: String,
+    pub shells: Vec<String>,
     pub os: &'static str,
 }
 
